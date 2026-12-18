@@ -1,3 +1,5 @@
 # Ne jamais versionner la clé API
 .env
 node_modules/
+# Données personnelles échangées avec Claude (contexte, propositions) : jamais publiées
+coach-ia/

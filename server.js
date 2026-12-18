@@ -164,6 +164,7 @@ const routes = [
 
   // Coach IA : propose des ajustements (rien n'est modifié), puis applique ceux que tu as cochés.
   ["POST", /^\/api\/coach\/propose$/, async () => ({ status: 200, data: await coach.proposer(intervals) })],
+  ["POST", /^\/api\/coach\/charger$/, async () => ({ status: 200, data: await coach.proposer(intervals, { mode: "fichier" }) })],
 
   [
     "POST",

@@ -93,13 +93,14 @@ async function construireContexte(intervals) {
   const sorties = (activites || []).filter(isRun);
   const realiseesIds = new Set(sorties.map((a) => a.paired_event_id).filter(Boolean));
 
-  // Allure de référence pour convertir les durées en km : la plus rapide des allures moyennes
-  // récentes, moins 5 %, pour surestimer plutôt que sous-estimer le volume.
+  // Allure de référence pour convertir les durées en km : l'allure médiane des 10 dernières sorties,
+  // 5 % plus rapide, pour surestimer plutôt que sous-estimer le volume.
   const allures = sorties
     .filter((a) => a.distance > 1000 && a.moving_time > 0)
     .slice(-10)
     .map((a) => a.moving_time / (a.distance / 1000));
-  const allureCalcul = allures.length ? Math.min(...allures) * 0.95 : ALLURE_DEFAUT;
+  const triees = [...allures].sort((a, b) => a - b);
+  const allureCalcul = triees.length ? triees[Math.floor((triees.length - 1) / 2)] * 0.95 : ALLURE_DEFAUT;
 
   // km par semaine (lundi -> dimanche)
   const kmSemaine = {};
@@ -394,7 +395,7 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
         c.avant = { date: origine.date, nom: origine.nom, description: origine.description, km: origine.km_estimes };
         if (c.action !== "garder") {
           if (origine.realisee) bloquer(c, "Séance déjà réalisée : on n'y touche pas.");
-          if (origine.protegee && source === "claude") bloquer(c, "Séance de test protégée : le coach IA n'y touche pas.");
+          if (origine.protegee && source !== "regle_douleur") bloquer(c, "Séance de test protégée : le coach IA n'y touche pas.");
         }
         if (c.action === "garder") Object.assign(c, { date: origine.date, nom: origine.nom, description: origine.description });
       }
@@ -483,18 +484,48 @@ function propositionDouleur(ctx) {
 
 const propositions = new Map(); // id -> { cree, ctx, changes }
 
-async function proposer(intervals) {
+// Proposition préparée dans une conversation avec Claude (Claude Code), sans API payante.
+// Claude écrit ce fichier ; l'application le relit et lui applique exactement les mêmes garde-fous.
+const DOSSIER_IA = require("node:path").join(__dirname, "coach-ia");
+const FICHIER_PROPOSITION = require("node:path").join(DOSSIER_IA, "proposition.json");
+
+function lirePropositionFichier() {
+  const fs = require("node:fs");
+  if (!fs.existsSync(FICHIER_PROPOSITION)) {
+    throw new Error("Aucune proposition préparée. Demande à Claude, dans la conversation : « prépare les ajustements de mes séances ».");
+  }
+  let brut;
+  try { brut = JSON.parse(fs.readFileSync(FICHIER_PROPOSITION, "utf8")); } catch {
+    throw new Error("Le fichier coach-ia/proposition.json est illisible (JSON invalide).");
+  }
+  if (!brut || typeof brut.analyse !== "string" || !Array.isArray(brut.ajustements)) {
+    throw new Error("Le fichier coach-ia/proposition.json n'a pas le bon format (analyse + ajustements).");
+  }
+  const date = fs.statSync(FICHIER_PROPOSITION).mtime;
+  return { brut, prepareeLe: date };
+}
+
+// mode "api" : appel payant à l'API Claude ; mode "fichier" : proposition préparée dans la conversation.
+async function proposer(intervals, { mode = "api", brut: fourni = null } = {}) {
   const ctx = await construireContexte(intervals);
-  let source = "claude";
+  let source = mode === "api" ? "claude" : "conversation";
   let brut;
   let usage = null;
+  let prepareeLe = null;
   if (ctx.etats.douleur_recente) {
+    // Douleur : la règle de l'application l'emporte toujours, quelle que soit la proposition.
     source = "regle_douleur";
     brut = propositionDouleur(ctx);
-  } else {
+  } else if (mode === "api") {
     const r = await demanderAClaude(ctx);
     brut = r.proposition;
     usage = r.usage;
+  } else if (fourni) {
+    brut = fourni;
+  } else {
+    const f = lirePropositionFichier();
+    brut = f.brut;
+    prepareeLe = f.prepareeLe.toISOString();
   }
   const { changes, semaines } = appliquerGardeFous(ctx, brut, { source });
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -503,6 +534,9 @@ async function proposer(intervals) {
   return {
     id,
     source,
+    preparee_le: prepareeLe,
+    preparee_pour: brut.aujourdhui || null,
+    aujourdhui: ctx.aujourdhui,
     analyse: String(brut.analyse || ""),
     etats: ctx.etats,
     allure_seuil: ctx.allure_seuil,
@@ -563,4 +597,4 @@ async function appliquer(intervals, id, indices) {
   return { resultats };
 }
 
-module.exports = { proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };
+module.exports = { SCHEMA, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };

@@ -155,3 +155,5 @@ dialog h3 { margin-top: 0; }
 .badge.act-supprimer { background: var(--danger-bg); color: var(--danger-ink); margin-left: 0; }
 .badge.act-ajouter { background: #dcfce7; color: var(--ok); margin-left: 0; }
 .badge.act-garder { background: #f3f4f6; color: var(--muted); margin-left: 0; }
+.coach-steps { font-size: 14px; margin: 8px 0 4px; padding-left: 20px; }
+.coach-steps q { font-style: italic; }

@@ -568,19 +568,20 @@ async function saveThreshold(ms) {
 const coach = { prop: null };
 const ACTION_LABEL = { garder: "Garder", modifier: "Modifier", supprimer: "Supprimer", ajouter: "Ajouter" };
 
-async function runCoach() {
-  const btn = $("#coach-run");
+async function runCoach(mode) {
+  const btn = mode === "api" ? $("#coach-run") : $("#coach-load");
+  const label = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "Analyse en cours… (jusqu'à 1 à 2 min)";
+  btn.textContent = mode === "api" ? "Analyse en cours… (jusqu'à 1 à 2 min)" : "Vérification…";
   $("#coach-result").innerHTML = "";
   try {
-    coach.prop = await api("POST", "/api/coach/propose", {});
+    coach.prop = await api("POST", mode === "api" ? "/api/coach/propose" : "/api/coach/charger", {});
     renderCoach();
   } catch (e) {
-    $("#coach-result").innerHTML = `<div class="card"><div class="warn">${esc(e.message)}</div></div>`;
+    $("#coach-result").innerHTML = `<div class="card" style="margin-top:16px"><div class="warn">${esc(e.message)}</div></div>`;
   } finally {
     btn.disabled = false;
-    btn.textContent = "Proposer des ajustements";
+    btn.textContent = label;
   }
 }
 
@@ -622,6 +623,8 @@ function renderCoach() {
     ${p.source === "regle_douleur" ? `<div class="alert" style="margin:16px 0 0"><b>Douleur signalée : mode repos</b>Le coach IA n'a pas été appelé. Propositions générées par la règle de l'application.</div>` : ""}
     <div class="card" style="margin-top:16px">
       <h2>Analyse</h2>
+      ${p.preparee_le ? `<p class="muted">Proposition préparée dans la conversation le ${esc(new Date(p.preparee_le).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" }))}.</p>` : ""}
+      ${p.preparee_pour && p.preparee_pour !== p.aujourdhui ? `<div class="warn">Cette proposition a été préparée pour le ${esc(p.preparee_pour)}. Tes données ont pu changer : redemande-en une à Claude si besoin.</div>` : ""}
       <p>${esc(p.analyse).replace(/\n/g, "<br>")}</p>
       ${p.etats.fatigue_haute ? `<div class="warn">Fatigue haute détectée : les séances intenses sont bloquées.</div>` : ""}
       ${p.etats.semaine_allegee_due ? `<div class="warn">${p.etats.semaines_sans_baisse} semaines sans baisse : cette semaine doit être allégée (80 % max).</div>` : ""}
@@ -692,7 +695,8 @@ document.addEventListener("click", (e) => {
   if (t.id === "save-threshold") return saveThreshold(t.dataset.ms);
   if (t.id === "wk-cancel") return resetWorkoutForm();
   if (t.id === "refresh") return loadAll();
-  if (t.id === "coach-run") return runCoach();
+  if (t.id === "coach-run") return runCoach("api");
+  if (t.id === "coach-load") return runCoach("fichier");
   if (t.id === "coach-apply") return applyCoach();
 });
 

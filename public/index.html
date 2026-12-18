@@ -176,14 +176,18 @@
       <div class="card">
         <h2>Coach IA</h2>
         <p class="muted">
-          Claude lit tes sorties des 4 dernières semaines, ton ressenti, ta forme et tes séances des 14 prochains jours,
-          puis propose des ajustements. Chaque proposition est vérifiée par des règles codées en dur
-          (douleur → repos, +10 % de volume par semaine au maximum, semaine allégée, pas de séance dure si tu es fatigué,
-          tests protégés). <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Appliquer ».</b>
+          Claude prépare des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme.
+          Chaque proposition est vérifiée par des règles codées en dur (douleur → repos, +10 % de volume par semaine
+          au maximum, semaine allégée, pas de séance dure si tu es fatigué, tests protégés).
+          <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Appliquer ».</b>
         </p>
+        <ol class="coach-steps">
+          <li>Dans ta conversation avec Claude (Claude Code), demande : <q>prépare les ajustements de mes séances</q>.</li>
+          <li>Quand Claude a fini, clique ci-dessous pour charger sa proposition.</li>
+        </ol>
         <div class="actions">
-          <button type="button" class="primary" id="coach-run">Proposer des ajustements</button>
-          <span class="muted" id="coach-cost">Environ 0,10 $ par analyse (API Claude, payée à l'usage).</span>
+          <button type="button" class="primary" id="coach-load">Charger la proposition préparée</button>
+          <button type="button" class="ghost" id="coach-run" title="Nécessite une clé ANTHROPIC_API_KEY dans .env">Analyse automatique (API payante)</button>
         </div>
       </div>
       <div id="coach-result"></div>

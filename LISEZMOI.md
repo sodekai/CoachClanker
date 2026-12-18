@@ -11,11 +11,25 @@ Elle lit et écrit dans ton compte Intervals.icu via son API officielle.
 | Séances | Créer une séance (modèles : footing, seuil, VMA, sortie longue, test VMA), la modifier, la supprimer. Les séances des 7 prochains jours partent sur ta Garmin. |
 | Ressenti | Fatigue, sommeil, courbatures, stress, humeur, motivation, blessure, commentaire. Note de chaque sortie (effort perçu 1-10 et sensation). |
 | Progression | Volume hebdomadaire (alerte si hausse de plus de 10 %), courbes condition/fatigue, allure moyenne comparée à l'allure marathon |
-| Coach IA | Claude propose des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme. Tu coches ce que tu acceptes, puis « Appliquer ». |
+| Coach IA | Claude prépare des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme. Tu les charges, tu coches ce que tu acceptes, puis « Appliquer ». |
 | Réglages | Calcul de la VMA à partir du test demi-Cooper, tableau des allures, enregistrement de l'allure seuil |
 
 **Sécurité :** si tu signales une douleur (blessure ≥ « Tiraillement » ou courbatures fortes),
 un bandeau rouge recommande le repos ou une consultation. L'application ne remplace pas un avis médical.
+
+## Coach IA : comment l'utiliser (avec ton abonnement Claude, sans API payante)
+
+1. Dans Claude Code, ouvert sur ce dossier, demande : « prépare les ajustements de mes séances ».
+   Claude lit tes données (`coach-cli.js contexte`), écrit sa proposition dans `coach-ia/proposition.json`,
+   puis la passe aux garde-fous (`coach-cli.js verifier`). Les consignes qu'il suit sont dans `CLAUDE.md`.
+2. Dans l'application, onglet **Coach IA**, clique sur « Charger la proposition préparée ».
+3. Coche ce que tu acceptes, puis clique sur « Appliquer la sélection ».
+
+Claude n'écrit jamais lui-même dans Intervals.icu : c'est toi qui appliques, depuis l'application.
+Le dossier `coach-ia/` contient tes données de santé : il n'est jamais publié sur GitHub.
+
+Autre option : le bouton « Analyse automatique (API payante) » appelle directement l'API Claude.
+Il nécessite une clé `ANTHROPIC_API_KEY` dans `.env`, et chaque analyse coûte environ 0,10 $.
 
 ## Coach IA : les garde-fous
 
@@ -41,7 +55,7 @@ Tests des garde-fous (sans appel payant) : `npm test`.
 3. Remplace `colle-ta-cle-ici` par ta clé API Intervals.icu
    (Intervals.icu > Paramètres > Paramètres développeur > Clé API > view). Enregistre.
 
-4. Facultatif, pour le coach IA : crée une clé API sur la Console Claude (https://platform.claude.com,
+4. Facultatif, seulement pour l'analyse automatique : crée une clé API sur la Console Claude (https://platform.claude.com,
    compte distinct de claude.ai, usage payant ≈ 0,10 $ par analyse) et colle-la après `ANTHROPIC_API_KEY=` dans `.env`.
    Sans cette clé, tout le reste de l'application fonctionne.
 5. Le module Claude s'installe tout seul au premier lancement (`npm install`).
@@ -57,6 +71,8 @@ Laisse la fenêtre noire ouverte pendant l'utilisation ; ferme-la pour arrêter.
 
 - `server.js` : petit serveur local. Il garde la clé API, n'accepte que des actions précises
   (liste blanche), et refuse les requêtes venant d'autres sites que l'application.
+- `coach-cli.js` : commandes en lecture seule utilisées par Claude (export du contexte, vérification d'une proposition).
+- `CLAUDE.md` : consignes pour Claude.
 - `coach.js` : le coach IA (contexte envoyé à Claude, appel à l'API, garde-fous). Seule dépendance : le kit officiel `@anthropic-ai/sdk`.
 - `test/` : tests des garde-fous.
 - `public/` : l'interface (HTML, CSS, JavaScript).
