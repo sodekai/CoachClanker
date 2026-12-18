@@ -1,0 +1,26 @@
+{
+  "name": "coach-marathon",
+  "version": "1.0.0",
+  "description": "Application locale de préparation marathon pilotant Intervals.icu, avec coach IA (Claude)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --env-file=.env server.js",
+    "test": "node test/garde-fous.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sodekai/CoachClanker.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/sodekai/CoachClanker/issues"
+  },
+  "homepage": "https://github.com/sodekai/CoachClanker#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
+  },
+  "private": true
+}

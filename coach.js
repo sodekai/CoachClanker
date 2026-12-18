@@ -1,0 +1,563 @@
+// Coach Marathon - coach IA
+//
+// 1. construireContexte() : rassemble tes données Intervals.icu (sorties, ressenti, forme, séances prévues)
+// 2. demanderAClaude()    : demande à Claude des ajustements pour les 14 prochains jours
+// 3. appliquerGardeFous() : vérifie CHAQUE proposition avec des règles codées en dur.
+//                           Une proposition qui enfreint une règle est bloquée, jamais corrigée en silence.
+//                           Les distances sont recalculées par le code : on ne se fie pas aux chiffres de Claude.
+// 4. appliquer()          : n'applique que ce que tu as coché, après avoir revérifié ta sélection.
+
+const MODEL = "claude-opus-5-5";
+const HORIZON_JOURS = 14;
+const MAX_SORTIES_SEMAINE = 3; // ton rythme : 3 séances de course par semaine
+const ALLURE_DEFAUT = 375; // s/km (6'15) si aucune sortie récente
+
+// ---------- Dates (heure locale du PC) ----------
+
+const p2 = (n) => String(n).padStart(2, "0");
+const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const parseDay = (s) => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); };
+const lundi = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); };
+const semaineDe = (dateStr) => iso(lundi(parseDay(dateStr)));
+const r1 = (x) => Math.round(x * 10) / 10;
+const isRun = (a) => /run/i.test(a.type || "");
+const fmtAllure = (s) => `${Math.floor(s / 60)}'${p2(Math.round(s % 60))}/km`;
+
+// ---------- Lecture d'une séance (texte Intervals) ----------
+
+// "dure" si une cible dépasse 95 % de l'allure seuil (ou 90 % de la FC seuil),
+// ou si le texte parle de VMA, seuil, fractionné, test, tempo...
+function intensiteDetectee(texte) {
+  const t = String(texte || "");
+  for (const m of t.matchAll(/(\d+)(?:\s*-\s*(\d+))?\s*%\s*(pace|lthr|hr)/gi)) {
+    const haut = Number(m[2] || m[1]);
+    if (haut >= (/pace/i.test(m[3]) ? 95 : 90)) return "dure";
+  }
+  if (/(vma|seuil|fractionn|test|tempo|interval|côte|cote|cooper)/i.test(t)) return "dure";
+  return "facile";
+}
+
+// Distance estimée par le code. Les durées sont converties avec une allure un peu plus rapide
+// que ton allure habituelle : en cas de doute, on surestime le volume (plus prudent).
+function estimerKm(texte, allureSecKm) {
+  const lignes = String(texte || "").split(/\r?\n/);
+  let total = 0;
+  let repet = 1;
+  for (const brute of lignes) {
+    const l = brute.trim();
+    if (!l) { repet = 1; continue; }
+    const rep = l.match(/^(\d+)\s*x$/i);
+    if (rep) { repet = Number(rep[1]); continue; }
+    if (!l.startsWith("-")) continue;
+    const s = l.replace(/\d+(?:\s*-\s*\d+)?\s*%\s*\w*/g, " "); // retire les cibles (75-82% Pace…)
+    let km = 0;
+    const mtr = s.match(/(\d+(?:[.,]\d+)?)\s*mtr\b/i);
+    const kms = s.match(/(\d+(?:[.,]\d+)?)\s*km\b/i);
+    if (mtr) km = Number(mtr[1].replace(",", ".")) / 1000;
+    else if (kms) km = Number(kms[1].replace(",", "."));
+    else {
+      let sec = 0;
+      for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)\s*(h|m|s)(?![a-z])/gi)) {
+        const v = Number(m[1].replace(",", "."));
+        sec += m[2].toLowerCase() === "h" ? v * 3600 : m[2].toLowerCase() === "m" ? v * 60 : v;
+      }
+      km = sec / allureSecKm;
+    }
+    total += km * repet;
+  }
+  return r1(total);
+}
+
+// ---------- 1. Contexte ----------
+
+async function construireContexte(intervals) {
+  const now = new Date();
+  const today = iso(now);
+  const lundiCourant = lundi(now);
+  const debutHisto = addDays(lundiCourant, -7 * 5);
+  const fin = addDays(now, HORIZON_JOURS - 1);
+
+  const get = async (path) => {
+    const r = await intervals("GET", path);
+    if (r.status >= 300) throw new Error(`Intervals.icu a répondu ${r.status} sur ${path.split("?")[0]}`);
+    return r.data;
+  };
+  const [activites, bienEtre, evenements, reglages] = await Promise.all([
+    get(`/athlete/0/activities?oldest=${iso(debutHisto)}&newest=${today}`),
+    get(`/athlete/0/wellness?oldest=${iso(addDays(now, -14))}&newest=${today}`),
+    get(`/athlete/0/events?oldest=${today}&newest=${iso(fin)}`),
+    get("/athlete/0/sport-settings/Run").catch(() => null),
+  ]);
+
+  const sorties = (activites || []).filter(isRun);
+  const realiseesIds = new Set(sorties.map((a) => a.paired_event_id).filter(Boolean));
+
+  // Allure de référence pour convertir les durées en km : la plus rapide des allures moyennes
+  // récentes, moins 5 %, pour surestimer plutôt que sous-estimer le volume.
+  const allures = sorties
+    .filter((a) => a.distance > 1000 && a.moving_time > 0)
+    .slice(-10)
+    .map((a) => a.moving_time / (a.distance / 1000));
+  const allureCalcul = allures.length ? Math.min(...allures) * 0.95 : ALLURE_DEFAUT;
+
+  // km par semaine (lundi -> dimanche)
+  const kmSemaine = {};
+  for (const a of sorties) {
+    const s = semaineDe(a.start_date_local);
+    kmSemaine[s] = (kmSemaine[s] || 0) + (a.distance || 0) / 1000;
+  }
+  const semainesPassees = [];
+  for (let i = 4; i >= 1; i--) {
+    const s = iso(addDays(lundiCourant, -7 * i));
+    semainesPassees.push({ semaine: s, km: r1(kmSemaine[s] || 0) });
+  }
+
+  const seances = (evenements || [])
+    .filter((e) => e.category === "WORKOUT" && /run/i.test(e.type || "Run"))
+    .map((e) => {
+      const duree = e.moving_time || (e.workout_doc && e.workout_doc.duration) || 0;
+      const dist = e.distance || (e.workout_doc && e.workout_doc.distance) || 0;
+      const km = r1(Math.max(dist / 1000, duree / allureCalcul, estimerKm(e.description, allureCalcul)));
+      return {
+        event_id: e.id,
+        date: e.start_date_local.slice(0, 10),
+        nom: e.name || "",
+        description: e.description || "",
+        km_estimes: km,
+        duree_min: Math.round(duree / 60) || null,
+        realisee: realiseesIds.has(e.id),
+        protegee: /test/i.test(e.name || ""), // les tests (VMA…) ne sont pas modifiables par Claude
+      };
+    });
+
+  const jours = (bienEtre || []).map((w) => ({
+    date: w.id,
+    fatigue: w.fatigue || null, // 1 faible … 4 extrême
+    sommeil: w.sleepQuality || null, // 1 génial … 4 mal
+    courbatures: w.soreness || null, // 1 faibles … 4 extrêmes
+    stress: w.stress || null,
+    humeur: w.mood || null,
+    motivation: w.motivation || null, // 1 extrême … 4 faible
+    blessure: w.injury || null, // 1 aucune, 2 tiraillement, 3 mal, 4 blessé
+    commentaire: w.comments || null,
+    fc_repos: w.restingHR || null,
+    condition: w.ctl != null ? Math.round(w.ctl) : null,
+    fatigue_charge: w.atl != null ? Math.round(w.atl) : null,
+  }));
+
+  // États déclenchant des garde-fous (3 derniers jours)
+  const il3j = iso(addDays(now, -2));
+  const recents = jours.filter((j) => j.date >= il3j);
+  const motsDouleur = /(douleur|douloureu|bless|tendin|genou|cheville|mollet|p[ée]rioste|contracture|claquage|entorse|\bmal\b)/i;
+  const douleur =
+    recents.find((j) => (j.blessure || 0) >= 2 || (j.courbatures || 0) >= 3) ||
+    recents.find((j) => j.commentaire && motsDouleur.test(j.commentaire.replace(/pas mal/gi, ""))) ||
+    null;
+  const dernierAvecForme = [...jours].reverse().find((j) => j.condition != null);
+  const forme = dernierAvecForme ? dernierAvecForme.condition - dernierAvecForme.fatigue_charge : null;
+  const fatigueHaute = recents.some((j) => (j.fatigue || 0) >= 3) || (forme != null && forme < -20);
+
+  // Référence de volume : la dernière semaine terminée, sauf si c'était une semaine creuse
+  // (< 70 % de la moyenne des 4 dernières) : on prend alors la moyenne.
+  const kms = semainesPassees.map((s) => s.km);
+  const moyenne4 = kms.reduce((a, b) => a + b, 0) / kms.length;
+  const derniere = kms[kms.length - 1];
+  const reference = derniere < 0.7 * moyenne4 ? moyenne4 : derniere;
+  // Semaine allégée due après 3 semaines d'affilée sans baisse d'au moins 10 %
+  let hausses = 0;
+  for (let i = kms.length - 1; i >= 1; i--) {
+    if (kms[i] > 0 && kms[i] >= 0.9 * kms[i - 1]) hausses++;
+    else break;
+  }
+
+  const lundiCourantIso = iso(lundiCourant);
+  const faitesCetteSemaine = sorties.filter((a) => semaineDe(a.start_date_local) === lundiCourantIso);
+
+  return {
+    aujourdhui: today,
+    horizon_fin: iso(fin),
+    objectif: "Marathon de Bordeaux, novembre 2027, en moins de 4h (allure 5'40/km). 3 séances de course par semaine + un autre sport. Accès piste et club.",
+    allure_seuil: reglages && reglages.threshold_pace ? fmtAllure(1000 / reglages.threshold_pace) : null,
+    fc_max: reglages ? reglages.max_hr || null : null,
+    semaines_passees: semainesPassees,
+    semaine_courante: {
+      semaine: lundiCourantIso,
+      km_deja_faits: r1(faitesCetteSemaine.reduce((s, a) => s + (a.distance || 0) / 1000, 0)),
+      sorties_deja_faites: faitesCetteSemaine.length,
+    },
+    sorties_recentes: sorties
+      .filter((a) => a.start_date_local.slice(0, 10) >= iso(addDays(now, -28)))
+      .map((a) => ({
+        date: a.start_date_local.slice(0, 10),
+        nom: a.name || "",
+        km: r1((a.distance || 0) / 1000),
+        duree_min: Math.round((a.moving_time || 0) / 60),
+        allure: a.distance > 0 ? fmtAllure(a.moving_time / (a.distance / 1000)) : null,
+        fc_moy: a.average_heartrate ? Math.round(a.average_heartrate) : null,
+        charge: a.icu_training_load ? Math.round(a.icu_training_load) : null,
+        effort_percu: a.icu_rpe || null,
+        sensation: a.feel || null, // 1 très bien … 5 mauvais
+      })),
+    ressenti_14_jours: jours,
+    seances_prevues: seances,
+    etats: {
+      douleur_recente: douleur,
+      fatigue_haute: fatigueHaute,
+      forme,
+      reference_volume_km: r1(reference),
+      semaines_sans_baisse: hausses,
+      semaine_allegee_due: hausses >= 3,
+      allure_calcul_km: fmtAllure(allureCalcul),
+    },
+    _allureCalcul: allureCalcul, // interne, non envoyé à Claude
+  };
+}
+
+// ---------- 2. Claude ----------
+
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["analyse", "ajustements"],
+  properties: {
+    analyse: { type: "string", description: "Bilan en 3 à 6 phrases, en français, adressé au coureur (tutoiement)." },
+    ajustements: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["action", "event_id", "date", "nom", "description", "distance_km", "intensite", "raison"],
+        properties: {
+          action: { type: "string", enum: ["garder", "modifier", "supprimer", "ajouter"] },
+          event_id: { type: "integer", description: "Identifiant de la séance prévue concernée ; 0 pour ajouter." },
+          date: { type: "string", description: "AAAA-MM-JJ" },
+          nom: { type: "string" },
+          description: { type: "string", description: "Déroulé au format texte Intervals.icu ; vide pour garder/supprimer." },
+          distance_km: { type: "number", description: "Distance estimée de la séance après l'action ; 0 pour supprimer." },
+          intensite: { type: "string", enum: ["repos", "facile", "moderee", "dure"] },
+          raison: { type: "string", description: "Pourquoi, en une phrase." },
+        },
+      },
+    },
+  },
+};
+
+const SYSTEM = `Tu es le coach de course à pied d'un coureur amateur qui prépare un marathon. Tu ajustes ses séances des 14 prochains jours d'après ses sorties réelles, son ressenti et sa forme. Tu réponds en français et tu tutoies.
+
+Principes :
+- La progression vient de la régularité : la majorité des sorties en endurance facile, une seule séance de qualité (seuil ou VMA) par semaine à ce stade, une sortie longue progressive.
+- Allège quand les signaux de fatigue s'accumulent (fatigue, mauvais sommeil, courbatures, effort perçu élevé sur des sorties faciles, FC élevée à allure facile, forme très négative). Fais progresser quand tout passe facilement.
+- Une douleur signalée mène au repos ou à une consultation, jamais à une séance plus dure. Tu ne remplaces pas un avis médical.
+- Respecte ces limites, qui seront de toute façon vérifiées par l'application : volume d'une semaine au plus +10 % par rapport à la référence fournie ; si "semaine_allegee_due" est vrai, semaine en cours à 80 % au plus de la dernière semaine terminée ; au plus ${MAX_SORTIES_SEMAINE} sorties par semaine (sorties déjà faites comprises) ; une seule séance par jour ; pas de séance dure si "fatigue_haute" est vrai ; rien avant aujourd'hui ni après "horizon_fin".
+- Ne touche pas aux séances marquées "realisee" ni "protegee" (tests) : action "garder" pour elles.
+- L'application recalcule les distances à partir du déroulé avec l'allure "allure_calcul_km" : écris des déroulés réalistes.
+
+Format de réponse :
+- Un élément "ajustements" pour CHAQUE séance prévue non réalisée (action "garder" si rien ne change), plus d'éventuels ajouts.
+- "modifier" garde le même event_id et donne la nouvelle date, le nom et la description complète.
+
+Format texte des séances Intervals.icu (description) :
+- une étape par ligne commençant par "- ", ex. "- 20m 75-82% Pace" ; durées en m (minutes) et s ; distances en km ou "mtr" (ex. "400mtr") ; "m" seul veut dire minutes ;
+- répétitions : une ligne "6x" puis les étapes répétées, puis une ligne vide ;
+- cibles : "% Pace" = pourcentage de l'allure seuil. Une seule sorte de cible par séance (allure uniquement, jamais de FC).
+- Si "allure_seuil" est null, n'utilise AUCUNE cible "% Pace" : décris l'allure en texte (ex. "- Footing en aisance respiratoire 40m").`;
+
+let client = null;
+function getClient() {
+  // Chargé seulement quand le coach IA est utilisé : le reste de l'application marche sans.
+  const Anthropic = require("@anthropic-ai/sdk");
+  // Identifiants lus dans l'environnement : ANTHROPIC_API_KEY (fichier .env).
+  if (!client) client = new Anthropic();
+  return { client, Anthropic };
+}
+
+async function demanderAClaude(ctx) {
+  if (!process.env.ANTHROPIC_API_KEY || /colle-ta-cle/.test(process.env.ANTHROPIC_API_KEY)) {
+    throw new Error("Coach IA non configuré : ajoute ta clé ANTHROPIC_API_KEY dans le fichier .env, puis relance l'application (voir LISEZMOI.md).");
+  }
+  let sdk;
+  try { sdk = getClient(); } catch {
+    throw new Error("Module Claude absent : lance « npm install » dans le dossier de l'application (lancer.cmd le fait tout seul).");
+  }
+  const { client: c, Anthropic } = sdk;
+  const { _allureCalcul, ...pourClaude } = ctx;
+  let res;
+  try {
+    res = await c.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default", // si Claude refuse par erreur, un autre modèle prend le relais
+      output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
+      system: SYSTEM,
+      messages: [{ role: "user", content: "Voici mes données. Propose les ajustements.\n\n" + JSON.stringify(pourClaude) }],
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) throw new Error("L'API Claude refuse la clé : vérifie ANTHROPIC_API_KEY dans .env.");
+    if (e instanceof Anthropic.RateLimitError) throw new Error("Trop de demandes à l'API Claude : réessaie dans une minute.");
+    if (e instanceof Anthropic.APIError) {
+      if (/credit balance/i.test(e.message)) throw new Error("Crédit API Claude épuisé : ajoute du crédit dans la Console Claude (Billing).");
+      throw new Error(`L'API Claude a répondu une erreur (${e.status || "?"}) : ${e.message}`);
+    }
+    throw e;
+  }
+  if (res.stop_reason === "refusal") throw new Error("Claude a refusé de répondre à cette demande.");
+  if (res.stop_reason === "max_tokens") throw new Error("Réponse de Claude incomplète (trop longue).");
+  const texte = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  let json;
+  try { json = JSON.parse(texte); } catch { throw new Error("Réponse de Claude illisible."); }
+  return { proposition: json, usage: res.usage };
+}
+
+// ---------- 3. Garde-fous ----------
+
+// Contrôle d'un calendrier complet (séances restantes après changements) semaine par semaine.
+// Une règle n'est enfreinte que si le calendrier dépasse la limite ET est pire qu'avant :
+// on ne bloque jamais un allègement.
+function controlerSemaines(ctx, avant, apres) {
+  const semaines = [];
+  const problemes = [];
+  const lundis = [...new Set([semaineDe(ctx.aujourdhui), ...avant.map((s) => semaineDe(s.date)), ...apres.map((s) => semaineDe(s.date))])].sort();
+  let reference = ctx.etats.reference_volume_km;
+  for (const s of lundis) {
+    const courante = s === ctx.semaine_courante.semaine;
+    const faitKm = courante ? ctx.semaine_courante.km_deja_faits : 0;
+    const faitNb = courante ? ctx.semaine_courante.sorties_deja_faites : 0;
+    const allegee = courante && ctx.etats.semaine_allegee_due;
+    const plafond = r1(allegee ? 0.8 * ctx.semaines_passees[ctx.semaines_passees.length - 1].km : 1.1 * reference);
+    const dans = (liste) => liste.filter((x) => semaineDe(x.date) === s);
+    const kmAvant = r1(faitKm + dans(avant).reduce((a, x) => a + x.km, 0));
+    const kmApres = r1(faitKm + dans(apres).reduce((a, x) => a + x.km, 0));
+    const nbAvant = faitNb + dans(avant).length;
+    const nbApres = faitNb + dans(apres).length;
+    if (kmApres > plafond + 0.05 && kmApres > kmAvant + 0.05) {
+      problemes.push({ semaine: s, type: "volume", message: `Semaine du ${s} : ${kmApres} km pour un plafond de ${plafond} km${allegee ? " (semaine allégée)" : ""}.` });
+    }
+    if (nbApres > MAX_SORTIES_SEMAINE && nbApres > nbAvant) {
+      problemes.push({ semaine: s, type: "sorties", message: `Semaine du ${s} : ${nbApres} sorties, maximum ${MAX_SORTIES_SEMAINE}.` });
+    }
+    const jours = (liste) => { const c = {}; for (const x of dans(liste)) c[x.date] = (c[x.date] || 0) + 1; return c; };
+    const ja = jours(avant);
+    for (const [d, n] of Object.entries(jours(apres))) {
+      if (n > 1 && n > (ja[d] || 0)) problemes.push({ semaine: s, type: "jour", date: d, message: `Deux séances le ${d}.` });
+    }
+    semaines.push({ semaine: s, km_deja_faits: faitKm, km_avant: kmAvant, km_apres: kmApres, plafond_km: plafond, sorties: nbApres, allegee });
+    if (kmApres >= 0.7 * reference) reference = kmApres; // une semaine creuse ne fait pas baisser la référence
+  }
+  return { semaines, problemes };
+}
+
+// Calendrier résultant : séances prévues non réalisées, avec les changements choisis appliqués.
+function calendrier(ctx, changes) {
+  const parId = new Map(changes.filter((c) => c.event_id).map((c) => [c.event_id, c]));
+  const out = [];
+  for (const s of ctx.seances_prevues) {
+    if (s.realisee) continue;
+    const c = parId.get(s.event_id);
+    if (!c) out.push({ date: s.date, km: s.km_estimes });
+    else if (c.action === "modifier") out.push({ date: c.date, km: c.km, change: c });
+    else if (c.action !== "supprimer") out.push({ date: s.date, km: s.km_estimes });
+  }
+  for (const c of changes) if (c.action === "ajouter") out.push({ date: c.date, km: c.km, change: c });
+  return out;
+}
+
+function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
+  const today = ctx.aujourdhui;
+  const fin = ctx.horizon_fin;
+  const allure = ctx._allureCalcul || ALLURE_DEFAUT;
+  const prevues = new Map(ctx.seances_prevues.map((s) => [s.event_id, s]));
+  const touchees = new Set();
+  const changes = [];
+  const bloquer = (c, raison) => { c.ok = false; c.blocages.push(raison); };
+
+  for (const brut of Array.isArray(proposition.ajustements) ? proposition.ajustements : []) {
+    const c = {
+      action: brut.action,
+      event_id: Number(brut.event_id) || 0,
+      date: String(brut.date || ""),
+      nom: String(brut.nom || "").slice(0, 120),
+      description: String(brut.description || "").slice(0, 8000),
+      km_claude: Math.max(0, Number(brut.distance_km) || 0),
+      intensite: brut.intensite,
+      raison: String(brut.raison || ""),
+      ok: true,
+      blocages: [],
+    };
+    const origine = c.event_id ? prevues.get(c.event_id) : null;
+    if (["garder", "modifier", "supprimer"].includes(c.action)) {
+      if (!origine) bloquer(c, "Séance inconnue ou hors des 14 prochains jours.");
+      else {
+        if (touchees.has(c.event_id)) bloquer(c, "Séance concernée deux fois dans la proposition.");
+        touchees.add(c.event_id);
+        c.avant = { date: origine.date, nom: origine.nom, description: origine.description, km: origine.km_estimes };
+        if (c.action !== "garder") {
+          if (origine.realisee) bloquer(c, "Séance déjà réalisée : on n'y touche pas.");
+          if (origine.protegee && source === "claude") bloquer(c, "Séance de test protégée : le coach IA n'y touche pas.");
+        }
+        if (c.action === "garder") Object.assign(c, { date: origine.date, nom: origine.nom, description: origine.description });
+      }
+    } else if (c.action === "ajouter") {
+      c.event_id = 0;
+    } else {
+      bloquer(c, "Action inconnue.");
+    }
+
+    // Distance retenue : jamais moins que ce que le code calcule
+    if (c.action === "supprimer") { c.km = 0; c.intensite = "repos"; }
+    else if (c.action === "garder") c.km = origine ? origine.km_estimes : 0;
+    else c.km = r1(Math.max(c.km_claude, estimerKm(c.description, allure)));
+
+    if (c.action === "modifier" || c.action === "ajouter") {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date) || c.date < today || c.date > fin) bloquer(c, `Date hors de la période autorisée (${today} → ${fin}).`);
+      if (!c.nom.trim()) bloquer(c, "Nom de séance manquant.");
+      if (!c.description.trim()) bloquer(c, "Déroulé de séance manquant.");
+      if (c.km <= 0) bloquer(c, "Durée ou distance illisible dans le déroulé.");
+      const dure = c.intensite === "dure" || intensiteDetectee(c.nom + "\n" + c.description) === "dure";
+      if (dure) c.intensite = "dure";
+      if (dure && ctx.etats.fatigue_haute) bloquer(c, "Fatigue haute : pas de séance dure.");
+      if (dure && ctx.etats.douleur_recente) bloquer(c, "Douleur signalée : pas de séance dure.");
+      if (!ctx.allure_seuil && /%\s*pace/i.test(c.description)) bloquer(c, "Cibles d'allure en % alors que l'allure seuil n'est pas réglée : la montre n'aurait aucune cible.");
+      if (/%\s*pace/i.test(c.description) && /(%\s*(lthr|hr)\b|\bbpm\b)/i.test(c.description)) bloquer(c, "Cibles d'allure et de fréquence cardiaque mélangées.");
+    }
+    changes.push(c);
+  }
+
+  // Séances prévues non mentionnées : considérées comme gardées
+  for (const s of ctx.seances_prevues) {
+    if (s.realisee || touchees.has(s.event_id)) continue;
+    changes.push({
+      action: "garder", event_id: s.event_id, date: s.date, nom: s.nom, description: s.description,
+      km: s.km_estimes, intensite: intensiteDetectee(s.nom + s.description),
+      raison: "Non mentionnée : conservée telle quelle.", ok: true, blocages: [],
+      avant: { date: s.date, nom: s.nom, description: s.description, km: s.km_estimes },
+    });
+  }
+
+  // Contrôle semaine par semaine : tant qu'une règle est enfreinte, on bloque d'abord les ajouts,
+  // puis les modifications qui allongent une séance ou la déplacent, de la plus tardive à la plus proche.
+  const avant = calendrier(ctx, []);
+  const tardiveDabord = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  for (let garde = 0; garde < 50; garde++) {
+    const actifs = changes.filter((c) => c.ok);
+    const { problemes } = controlerSemaines(ctx, avant, calendrier(ctx, actifs));
+    if (!problemes.length) break;
+    const p = problemes[0];
+    const dansSemaine = (c) => semaineDe(c.date) === p.semaine && (p.type !== "jour" || c.date === p.date);
+    const ajouts = actifs.filter((c) => c.action === "ajouter" && dansSemaine(c)).sort(tardiveDabord);
+    const modifs = actifs
+      .filter((c) => c.action === "modifier" && dansSemaine(c) && (c.km > c.avant.km || c.date !== c.avant.date))
+      .sort(tardiveDabord);
+    const cible = ajouts[0] || modifs[0];
+    if (!cible) break; // le dépassement vient du calendrier existant, pas de la proposition
+    bloquer(cible, p.message);
+  }
+
+  const { semaines } = controlerSemaines(ctx, avant, calendrier(ctx, changes.filter((c) => c.ok)));
+  changes.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { changes, semaines };
+}
+
+// Mode douleur : on n'appelle pas Claude, on propose le repos sur 3 jours.
+function propositionDouleur(ctx) {
+  const d = ctx.etats.douleur_recente;
+  const limite = iso(addDays(parseDay(ctx.aujourdhui), 2));
+  const quoi = d.blessure >= 2 ? "une douleur (blessure)" : d.courbatures >= 3 ? "des courbatures fortes" : `une douleur en commentaire (« ${String(d.commentaire).slice(0, 80)} »)`;
+  return {
+    analyse:
+      `Tu as signalé ${quoi} le ${d.date}. ` +
+      "Règle de l'application : repos, pas de séance intense. Je propose de retirer les séances des 3 prochains jours. " +
+      "Si la douleur persiste ou s'aggrave, consulte un médecin ou un kiné avant de reprendre. " +
+      "Le coach IA n'est pas appelé tant qu'une douleur est signalée dans les 3 derniers jours.",
+    ajustements: ctx.seances_prevues
+      .filter((s) => !s.realisee && s.date <= limite)
+      .map((s) => ({ action: "supprimer", event_id: s.event_id, date: s.date, nom: s.nom, description: "", distance_km: 0, intensite: "repos", raison: "Douleur signalée : repos." })),
+  };
+}
+
+// ---------- 4. Proposer / appliquer ----------
+
+const propositions = new Map(); // id -> { cree, ctx, changes }
+
+async function proposer(intervals) {
+  const ctx = await construireContexte(intervals);
+  let source = "claude";
+  let brut;
+  let usage = null;
+  if (ctx.etats.douleur_recente) {
+    source = "regle_douleur";
+    brut = propositionDouleur(ctx);
+  } else {
+    const r = await demanderAClaude(ctx);
+    brut = r.proposition;
+    usage = r.usage;
+  }
+  const { changes, semaines } = appliquerGardeFous(ctx, brut, { source });
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  for (const [k, v] of propositions) if (Date.now() - v.cree > 2 * 3600 * 1000) propositions.delete(k);
+  propositions.set(id, { cree: Date.now(), ctx, changes });
+  return {
+    id,
+    source,
+    analyse: String(brut.analyse || ""),
+    etats: ctx.etats,
+    allure_seuil: ctx.allure_seuil,
+    semaines,
+    changes: changes.map((c, i) => ({ index: i, ...c })),
+    usage: usage && { entree: usage.input_tokens, sortie: usage.output_tokens },
+  };
+}
+
+// Revérifie la sélection seule (les propositions non cochées restent comme avant).
+function verifierSelection(ctx, changes, indices) {
+  const choisis = [];
+  for (const i of indices) {
+    const c = changes[i];
+    if (!c) throw new Error("Proposition inconnue.");
+    if (!c.ok) throw new Error(`Proposition bloquée par un garde-fou : ${c.nom}.`);
+    if (c.action !== "garder" && !c.applique) choisis.push(c);
+  }
+  const { problemes } = controlerSemaines(ctx, calendrier(ctx, []), calendrier(ctx, choisis));
+  if (problemes.length) {
+    throw new Error("Cette sélection seule enfreint un garde-fou : " + problemes.map((p) => p.message).join(" ") + " Coche aussi les allègements proposés, ou retire un ajout.");
+  }
+  return choisis;
+}
+
+async function appliquer(intervals, id, indices) {
+  const p = propositions.get(id);
+  if (!p) throw new Error("Proposition expirée : relance une analyse.");
+  if (!Array.isArray(indices) || !indices.every((i) => Number.isInteger(i))) throw new Error("Sélection invalide.");
+  const choisis = verifierSelection(p.ctx, p.changes, indices);
+  // Ordre : suppressions d'abord (libèrent les jours), puis modifications, puis ajouts.
+  const ordre = { supprimer: 0, modifier: 1, ajouter: 2 };
+  choisis.sort((a, b) => ordre[a.action] - ordre[b.action]);
+  const resultats = [];
+  for (const c of choisis) {
+    const index = p.changes.indexOf(c);
+    try {
+      const corps = { category: "WORKOUT", type: "Run", name: c.nom, description: c.description, start_date_local: `${c.date}T00:00:00` };
+      if (c.action === "modifier") {
+        // modifier = recréer puis supprimer l'ancienne : la montre ne reçoit une séance modifiée que si elle est recréée
+        const r = await intervals("POST", "/athlete/0/events", corps);
+        if (r.status >= 300) throw new Error(`création refusée (${r.status})`);
+      }
+      if (c.action === "modifier" || c.action === "supprimer") {
+        const d = await intervals("DELETE", `/athlete/0/events/${c.event_id}`);
+        if (d.status >= 300) throw new Error(`suppression refusée (${d.status})`);
+      }
+      if (c.action === "ajouter") {
+        const r = await intervals("POST", "/athlete/0/events", corps);
+        if (r.status >= 300) throw new Error(`création refusée (${r.status})`);
+      }
+      c.applique = true;
+      resultats.push({ index, ok: true });
+    } catch (e) {
+      resultats.push({ index, ok: false, erreur: e.message });
+    }
+  }
+  return { resultats };
+}
+
+module.exports = { proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };

@@ -7,6 +7,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const coach = require("./coach");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = "127.0.0.1"; // uniquement accessible depuis ce PC
@@ -158,6 +159,18 @@ const routes = [
       if (typeof body.comments === "string") payload.comments = body.comments.slice(0, 2000);
       if (!Object.keys(payload).length) throw new Error("Rien à enregistrer");
       return intervals("PUT", `/athlete/0/wellness/${m[1]}`, payload);
+    },
+  ],
+
+  // Coach IA : propose des ajustements (rien n'est modifié), puis applique ceux que tu as cochés.
+  ["POST", /^\/api\/coach\/propose$/, async () => ({ status: 200, data: await coach.proposer(intervals) })],
+
+  [
+    "POST",
+    /^\/api\/coach\/apply$/,
+    async (m, q, body) => {
+      if (typeof body.id !== "string" || !Array.isArray(body.indices)) throw new Error("Sélection invalide");
+      return { status: 200, data: await coach.appliquer(intervals, body.id, body.indices) };
     },
   ],
 ];

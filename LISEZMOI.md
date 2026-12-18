@@ -1,4 +1,4 @@
-# Coach Marathon (V1)
+# Coach Marathon (V2)
 
 Petite application locale pour piloter ta préparation sans passer par le site Intervals.icu.
 Elle lit et écrit dans ton compte Intervals.icu via son API officielle.
@@ -11,10 +11,28 @@ Elle lit et écrit dans ton compte Intervals.icu via son API officielle.
 | Séances | Créer une séance (modèles : footing, seuil, VMA, sortie longue, test VMA), la modifier, la supprimer. Les séances des 7 prochains jours partent sur ta Garmin. |
 | Ressenti | Fatigue, sommeil, courbatures, stress, humeur, motivation, blessure, commentaire. Note de chaque sortie (effort perçu 1-10 et sensation). |
 | Progression | Volume hebdomadaire (alerte si hausse de plus de 10 %), courbes condition/fatigue, allure moyenne comparée à l'allure marathon |
+| Coach IA | Claude propose des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme. Tu coches ce que tu acceptes, puis « Appliquer ». |
 | Réglages | Calcul de la VMA à partir du test demi-Cooper, tableau des allures, enregistrement de l'allure seuil |
 
 **Sécurité :** si tu signales une douleur (blessure ≥ « Tiraillement » ou courbatures fortes),
 un bandeau rouge recommande le repos ou une consultation. L'application ne remplace pas un avis médical.
+
+## Coach IA : les garde-fous
+
+Les propositions de Claude sont vérifiées par des règles écrites dans le code (`coach.js`), pas par Claude :
+
+- **Douleur** signalée dans les 3 derniers jours (blessure, courbatures fortes, ou mot comme « douleur », « genou »… en commentaire) :
+  Claude n'est pas appelé ; l'application propose le repos sur 3 jours et recommande de consulter si ça persiste.
+- **Volume** : au plus +10 % par semaine. Les distances sont recalculées par le code à partir du déroulé (on ne se fie pas aux chiffres de Claude).
+- **Semaine allégée** (80 % max) après 3 semaines sans baisse.
+- **Fatigue haute** (fatigue ≥ « Haut » ou forme très négative) : pas de séance intense.
+- **3 sorties par semaine** au maximum, une seule par jour, rien dans le passé ni au-delà de 14 jours.
+- **Tests protégés** : une séance dont le nom contient « test » n'est jamais modifiée par Claude.
+- Pas de cibles d'allure tant que l'allure seuil n'est pas réglée ; jamais de mélange allure / fréquence cardiaque.
+- **Rien n'est appliqué sans toi** : tu coches, tu confirmes. Ta sélection est revérifiée avant l'envoi.
+
+Une proposition qui enfreint une règle est affichée comme **bloquée**, avec la raison ; elle ne peut pas être appliquée.
+Tests des garde-fous (sans appel payant) : `npm test`.
 
 ## Installation (une seule fois)
 
@@ -22,6 +40,11 @@ un bandeau rouge recommande le repos ou une consultation. L'application ne rempl
 2. Dans ce dossier, ouvre le fichier `.env` avec le Bloc-notes.
 3. Remplace `colle-ta-cle-ici` par ta clé API Intervals.icu
    (Intervals.icu > Paramètres > Paramètres développeur > Clé API > view). Enregistre.
+
+4. Facultatif, pour le coach IA : crée une clé API sur la Console Claude (https://platform.claude.com,
+   compte distinct de claude.ai, usage payant ≈ 0,10 $ par analyse) et colle-la après `ANTHROPIC_API_KEY=` dans `.env`.
+   Sans cette clé, tout le reste de l'application fonctionne.
+5. Le module Claude s'installe tout seul au premier lancement (`npm install`).
 
 Ne partage jamais le fichier `.env`. Si tu penses que ta clé a fuité, régénère-la dans Intervals.icu.
 
@@ -32,7 +55,11 @@ Laisse la fenêtre noire ouverte pendant l'utilisation ; ferme-la pour arrêter.
 
 ## Comment c'est construit
 
-- `server.js` : petit serveur local, sans dépendance. Il garde la clé API, n'accepte que des actions précises
+- `server.js` : petit serveur local. Il garde la clé API, n'accepte que des actions précises
   (liste blanche), et refuse les requêtes venant d'autres sites que l'application.
+- `coach.js` : le coach IA (contexte envoyé à Claude, appel à l'API, garde-fous). Seule dépendance : le kit officiel `@anthropic-ai/sdk`.
+- `test/` : tests des garde-fous.
 - `public/` : l'interface (HTML, CSS, JavaScript).
 - Aucune donnée n'est stockée par l'application : tout est dans ton compte Intervals.icu.
+- Quand tu lances une analyse, un résumé de tes 4 dernières semaines (sorties, ressenti, forme, séances prévues)
+  est envoyé à l'API Claude d'Anthropic.

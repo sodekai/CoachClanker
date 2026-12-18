@@ -563,6 +563,104 @@ async function saveThreshold(ms) {
   }
 }
 
+// ---------- Coach IA ----------
+
+const coach = { prop: null };
+const ACTION_LABEL = { garder: "Garder", modifier: "Modifier", supprimer: "Supprimer", ajouter: "Ajouter" };
+
+async function runCoach() {
+  const btn = $("#coach-run");
+  btn.disabled = true;
+  btn.textContent = "Analyse en cours… (jusqu'à 1 à 2 min)";
+  $("#coach-result").innerHTML = "";
+  try {
+    coach.prop = await api("POST", "/api/coach/propose", {});
+    renderCoach();
+  } catch (e) {
+    $("#coach-result").innerHTML = `<div class="card"><div class="warn">${esc(e.message)}</div></div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Proposer des ajustements";
+  }
+}
+
+function coachChange(c) {
+  const actif = c.action !== "garder";
+  const coche = actif && c.ok && !c.applique;
+  const avant = c.avant && (c.action === "modifier")
+    ? `<div class="meta">Avant : ${esc(fmtDay(c.avant.date))} · ${esc(c.avant.nom)} (~${String(c.avant.km).replace(".", ",")} km)</div>` : "";
+  const desc = c.action === "modifier" || c.action === "ajouter"
+    ? `<details><summary>Déroulé</summary><pre class="coach-desc">${esc(c.description)}</pre></details>` : "";
+  const blocages = c.blocages && c.blocages.length
+    ? `<div class="coach-block">⛔ Bloqué par un garde-fou : ${c.blocages.map(esc).join(" ")}</div>` : "";
+  return `<label class="item coach-item ${c.ok ? "" : "blocked"} ${actif ? "" : "keep"}">
+    <input type="checkbox" class="coach-check" data-index="${c.index}" ${coche ? "checked" : ""} ${actif && c.ok && !c.applique ? "" : "disabled"}>
+    <div class="grow">
+      <div class="when">${esc(fmtDay(c.date))}</div>
+      <div class="title"><span class="badge act-${esc(c.action)}">${ACTION_LABEL[c.action] || esc(c.action)}</span> ${esc(c.nom)}
+        ${c.action !== "supprimer" ? `<span class="meta"> · ~${String(c.km).replace(".", ",")} km${c.intensite === "dure" ? " · intense" : ""}</span>` : ""}
+        ${c.applique ? `<span class="badge ok">appliqué</span>` : ""}</div>
+      ${avant}
+      <div class="meta">${esc(c.raison)}</div>
+      ${desc}${blocages}
+    </div>
+  </label>`;
+}
+
+function renderCoach() {
+  const p = coach.prop;
+  if (!p) return;
+  const fmtSem = (s) => fmtDay(s, { day: "numeric", month: "short" });
+  const semaines = p.semaines.map((w) => `<tr${w.km_apres > w.plafond_km + 0.05 ? ' class="over"' : ""}>
+      <td>Sem. du ${esc(fmtSem(w.semaine))}${w.allegee ? " (allégée)" : ""}</td>
+      <td>${String(w.km_avant).replace(".", ",")} → <b>${String(w.km_apres).replace(".", ",")} km</b></td>
+      <td>plafond ${String(w.plafond_km).replace(".", ",")} km</td>
+      <td>${w.sorties} sortie${w.sorties > 1 ? "s" : ""}</td></tr>`).join("");
+  const nbActions = p.changes.filter((c) => c.action !== "garder" && c.ok && !c.applique).length;
+  const cout = p.usage ? `<p class="muted">Analyse : ${p.usage.entree} jetons lus, ${p.usage.sortie} écrits (≈ ${((p.usage.entree * 4 + p.usage.sortie * 20) / 1e6).toFixed(2).replace(".", ",")} $).</p>` : "";
+  $("#coach-result").innerHTML = `
+    ${p.source === "regle_douleur" ? `<div class="alert" style="margin:16px 0 0"><b>Douleur signalée : mode repos</b>Le coach IA n'a pas été appelé. Propositions générées par la règle de l'application.</div>` : ""}
+    <div class="card" style="margin-top:16px">
+      <h2>Analyse</h2>
+      <p>${esc(p.analyse).replace(/\n/g, "<br>")}</p>
+      ${p.etats.fatigue_haute ? `<div class="warn">Fatigue haute détectée : les séances intenses sont bloquées.</div>` : ""}
+      ${p.etats.semaine_allegee_due ? `<div class="warn">${p.etats.semaines_sans_baisse} semaines sans baisse : cette semaine doit être allégée (80 % max).</div>` : ""}
+      <table class="paces coach-weeks">${semaines}</table>
+      <p class="muted">Distances estimées par l'application à partir des déroulés (allure de calcul ${esc(p.etats.allure_calcul_km)}).</p>
+      ${cout}
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Propositions</h2>
+      ${p.changes.length ? p.changes.map(coachChange).join("") : `<p class="empty">Aucune séance prévue sur les 14 prochains jours et rien à ajouter.</p>`}
+      <div class="actions">
+        <button type="button" class="primary" id="coach-apply" ${nbActions ? "" : "disabled"}>Appliquer la sélection</button>
+        <span class="muted">Les séances modifiées sont recréées dans Intervals.icu, puis envoyées à ta montre (7 prochains jours).</span>
+      </div>
+    </div>`;
+}
+
+async function applyCoach() {
+  const p = coach.prop;
+  const indices = [...document.querySelectorAll(".coach-check:checked")].map((c) => Number(c.dataset.index));
+  if (!indices.length) return status("Rien de coché.", "error");
+  const lignes = indices.map((i) => p.changes[i]).map((c) => `• ${ACTION_LABEL[c.action]} : ${c.nom} (${c.date})`).join("\n");
+  if (!confirm(`Appliquer ces ${indices.length} changement(s) dans Intervals.icu ?\n\n${lignes}`)) return;
+  const btn = $("#coach-apply");
+  btn.disabled = true;
+  try {
+    const r = await api("POST", "/api/coach/apply", { id: p.id, indices });
+    const erreurs = r.resultats.filter((x) => !x.ok);
+    for (const x of r.resultats) if (x.ok) p.changes[x.index].applique = true;
+    renderCoach();
+    if (erreurs.length) status(`${erreurs.length} changement(s) en échec : ${erreurs.map((x) => x.erreur).join(" ; ")}`, "error");
+    else status(`${r.resultats.length} changement(s) appliqué(s).`, "ok");
+    loadAll();
+  } catch (e) {
+    status(e.message, "error");
+    btn.disabled = false;
+  }
+}
+
 // ---------- Événements de l'interface ----------
 
 function showTab(name) {
@@ -594,6 +692,8 @@ document.addEventListener("click", (e) => {
   if (t.id === "save-threshold") return saveThreshold(t.dataset.ms);
   if (t.id === "wk-cancel") return resetWorkoutForm();
   if (t.id === "refresh") return loadAll();
+  if (t.id === "coach-run") return runCoach();
+  if (t.id === "coach-apply") return applyCoach();
 });
 
 $("#wk-form").addEventListener("submit", submitWorkout);

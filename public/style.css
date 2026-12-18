@@ -140,3 +140,18 @@ dialog h3 { margin-top: 0; }
   .grid2 { grid-template-columns: 1fr; }
   .row { flex-direction: column; gap: 0; }
 }
+
+/* Coach IA */
+.coach-item { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.coach-item input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--accent); }
+.coach-item.keep { opacity: .7; cursor: default; }
+.coach-item.blocked { border-color: #fca5a5; background: #fff7f7; cursor: default; }
+.coach-item .grow { flex: 1; min-width: 0; }
+.coach-block { color: var(--danger-ink); font-size: 13px; margin-top: 4px; }
+.coach-desc { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 6px; margin: 6px 0 0; }
+.coach-weeks td { padding: 4px 10px 4px 0; font-size: 13px; }
+.coach-weeks tr.over td { color: var(--danger-ink); }
+.badge.act-modifier { background: #fef3c7; color: #92400e; margin-left: 0; }
+.badge.act-supprimer { background: var(--danger-bg); color: var(--danger-ink); margin-left: 0; }
+.badge.act-ajouter { background: #dcfce7; color: var(--ok); margin-left: 0; }
+.badge.act-garder { background: #f3f4f6; color: var(--muted); margin-left: 0; }

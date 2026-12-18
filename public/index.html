@@ -23,6 +23,7 @@
     <button class="tab" data-tab="workouts">Séances</button>
     <button class="tab" data-tab="feel">Ressenti</button>
     <button class="tab" data-tab="progress">Progression</button>
+    <button class="tab" data-tab="coach">Coach IA</button>
     <button class="tab" data-tab="settings">Réglages</button>
   </nav>
 
@@ -169,6 +170,23 @@
           <div id="current-settings"></div>
         </div>
       </div>
+    </section>
+    <!-- COACH IA -->
+    <section id="coach" class="panel">
+      <div class="card">
+        <h2>Coach IA</h2>
+        <p class="muted">
+          Claude lit tes sorties des 4 dernières semaines, ton ressenti, ta forme et tes séances des 14 prochains jours,
+          puis propose des ajustements. Chaque proposition est vérifiée par des règles codées en dur
+          (douleur → repos, +10 % de volume par semaine au maximum, semaine allégée, pas de séance dure si tu es fatigué,
+          tests protégés). <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Appliquer ».</b>
+        </p>
+        <div class="actions">
+          <button type="button" class="primary" id="coach-run">Proposer des ajustements</button>
+          <span class="muted" id="coach-cost">Environ 0,10 $ par analyse (API Claude, payée à l'usage).</span>
+        </div>
+      </div>
+      <div id="coach-result"></div>
     </section>
   </main>
 
