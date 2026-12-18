@@ -1,18 +1,20 @@
-// Tests des garde-fous du coach IA, sans appel à Claude : node test/garde-fous.test.js
+// Tests des garde-fous du coach IA, sans appel à Claude : npm test
 const assert = require("node:assert/strict");
 const c = require("../coach");
 
 const p2 = (n) => String(n).padStart(2, "0");
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const jour = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
-const lundiProchain = (k) => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 7 + k); return iso(d); };
-const lundi = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); })();
+let BASE = new Date(); // "aujourd'hui" des tests ; on rejoue tout pour 7 jours de semaine différents
+const plus = (n) => { const d = new Date(BASE.getFullYear(), BASE.getMonth(), BASE.getDate()); d.setDate(d.getDate() + n); return d; };
+const jour = (n) => iso(plus(n));
+const lundiDe = (n) => { const d = plus(n); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
+const lundiProchain = (k) => { const d = lundiDe(7); d.setDate(d.getDate() + k); return iso(d); };
 
 function ctx(extra = {}) {
   return {
     aujourdhui: jour(0), horizon_fin: jour(13), allure_seuil: null,
     semaines_passees: [{ km: 15 }, { km: 18 }, { km: 12 }, { km: 20 }],
-    semaine_courante: { semaine: lundi, km_deja_faits: 0, sorties_deja_faites: 0 },
+    semaine_courante: { semaine: iso(lundiDe(0)), km_deja_faits: 0, sorties_deja_faites: 0 },
     seances_prevues: [
       { event_id: 1, date: jour(1), nom: "Test VMA - demi-Cooper 6 min", description: "- 20m footing\n- 6m test", km_estimes: 5, realisee: false, protegee: true },
       { event_id: 2, date: jour(3), nom: "Footing", description: "- 40m footing", km_estimes: 7, realisee: false, protegee: false },
@@ -25,7 +27,8 @@ function ctx(extra = {}) {
 const run = (cx, ajustements) => c.appliquerGardeFous(cx, { ajustements }).changes;
 const trouve = (ch, f) => ch.find(f);
 let n = 0;
-const test = (nom, fn) => { fn(); n++; console.log("ok -", nom); };
+const tests = [];
+const test = (nom, fn) => tests.push([nom, fn]);
 
 test("estimation : 10x400 m + 1m30 récup + 20 min échauffement", () => {
   const km = c.estimerKm("- 20m 75-82% Pace\n\n10x\n- 400mtr 115-120% Pace\n- 1m30s 60-70% Pace\n\n- 10m 75% Pace", 300);
@@ -33,18 +36,23 @@ test("estimation : 10x400 m + 1m30 récup + 20 min échauffement", () => {
   assert.equal(km, 13);
 });
 
-test("distance sous-estimée par Claude : le code la recalcule", () => {
-  const ch = run(ctx(), [{ action: "ajouter", event_id: 0, date: jour(5), nom: "Footing", description: "- 120m footing", distance_km: 2, intensite: "facile", raison: "" }]);
+test("distance sous-estimée par Claude : le code la recalcule et bloque", () => {
+  const ch = run(ctx({ seances_prevues: [] }), [{ action: "ajouter", event_id: 0, date: lundiProchain(2), nom: "Footing", description: "- 150m footing", distance_km: 2, intensite: "facile", raison: "" }]);
   const a = trouve(ch, (x) => x.action === "ajouter");
-  assert.ok(a.km > 20, "120 min ne peut pas faire 2 km");
-  assert.equal(a.ok, false, "doit dépasser le plafond hebdo");
+  assert.ok(a.km > 20, "150 min ne peut pas faire 2 km");
+  assert.equal(a.ok, false, "doit dépasser le plafond hebdo de 22 km");
+});
+
+test("déroulé illisible : bloqué au lieu de croire la distance de Claude", () => {
+  const ch = run(ctx({ seances_prevues: [] }), [{ action: "ajouter", event_id: 0, date: lundiProchain(2), nom: "Footing", description: "Footing tranquille 40min", distance_km: 3, intensite: "facile", raison: "" }]);
+  assert.match(trouve(ch, (x) => x.action === "ajouter").blocages.join(), /sans étape lisible/);
 });
 
 test("+10 % : un ajout raisonnable passe, un ajout excessif est bloqué", () => {
   const cx = ctx({ seances_prevues: [] });
-  const ok = run(cx, [{ action: "ajouter", event_id: 0, date: jour(8), nom: "Footing", description: "- 50m footing", distance_km: 9, intensite: "facile", raison: "" }]);
+  const ok = run(cx, [{ action: "ajouter", event_id: 0, date: lundiProchain(1), nom: "Footing", description: "- 50m footing", distance_km: 9, intensite: "facile", raison: "" }]);
   assert.equal(ok[0].ok, true);
-  const ko = run(cx, [{ action: "ajouter", event_id: 0, date: jour(8), nom: "Longue", description: "- 25km sortie longue", distance_km: 25, intensite: "facile", raison: "" }]);
+  const ko = run(cx, [{ action: "ajouter", event_id: 0, date: lundiProchain(1), nom: "Longue", description: "- 25km sortie longue", distance_km: 25, intensite: "facile", raison: "" }]);
   assert.equal(ko[0].ok, false);
   assert.match(ko[0].blocages.join(), /plafond/);
 });
@@ -132,4 +140,13 @@ test("intensité détectée", () => {
   assert.equal(c.intensiteDetectee("Footing\n- 40m tranquille"), "facile");
 });
 
-console.log(`\n${n} tests réussis.`);
+// Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine
+const depart = new Date(2026, 11, 14); // un lundi
+for (let k = 0; k < 7; k++) {
+  BASE = new Date(depart.getFullYear(), depart.getMonth(), depart.getDate() + k);
+  for (const [nom, fn] of tests) {
+    try { fn(); n++; } catch (e) { console.error(`ÉCHEC (${iso(BASE)}) - ${nom}`); throw e; }
+  }
+}
+for (const [nom] of tests) console.log("ok -", nom);
+console.log(`\n${tests.length} tests × 7 jours de la semaine = ${n} vérifications réussies.`);

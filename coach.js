@@ -152,7 +152,7 @@ async function construireContexte(intervals) {
   const motsDouleur = /(douleur|douloureu|bless|tendin|genou|cheville|mollet|p[ée]rioste|contracture|claquage|entorse|\bmal\b)/i;
   const douleur =
     recents.find((j) => (j.blessure || 0) >= 2 || (j.courbatures || 0) >= 3) ||
-    recents.find((j) => j.commentaire && motsDouleur.test(j.commentaire.replace(/pas mal/gi, ""))) ||
+    recents.find((j) => j.commentaire && motsDouleur.test(j.commentaire.replace(/pas mal|mal dormi/gi, ""))) ||
     null;
   const dernierAvecForme = [...jours].reverse().find((j) => j.condition != null);
   const forme = dernierAvecForme ? dernierAvecForme.condition - dernierAvecForme.fatigue_charge : null;
@@ -407,13 +407,16 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
     // Distance retenue : jamais moins que ce que le code calcule
     if (c.action === "supprimer") { c.km = 0; c.intensite = "repos"; }
     else if (c.action === "garder") c.km = origine ? origine.km_estimes : 0;
-    else c.km = r1(Math.max(c.km_claude, estimerKm(c.description, allure)));
+    else {
+      c.km_code = estimerKm(c.description, allure);
+      c.km = r1(Math.max(c.km_claude, c.km_code));
+    }
 
     if (c.action === "modifier" || c.action === "ajouter") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date) || c.date < today || c.date > fin) bloquer(c, `Date hors de la période autorisée (${today} → ${fin}).`);
       if (!c.nom.trim()) bloquer(c, "Nom de séance manquant.");
       if (!c.description.trim()) bloquer(c, "Déroulé de séance manquant.");
-      if (c.km <= 0) bloquer(c, "Durée ou distance illisible dans le déroulé.");
+      if (!(c.km_code > 0)) bloquer(c, "Déroulé sans étape lisible (lignes « - 20m … », « - 5km … », « - 400mtr … ») : distance impossible à vérifier.");
       const dure = c.intensite === "dure" || intensiteDetectee(c.nom + "\n" + c.description) === "dure";
       if (dure) c.intensite = "dure";
       if (dure && ctx.etats.fatigue_haute) bloquer(c, "Fatigue haute : pas de séance dure.");
