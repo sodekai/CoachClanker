@@ -1,0 +1,612 @@
+// Coach Marathon - interface
+// Toutes les requêtes passent par le serveur local (/api/...), qui ajoute la clé API.
+
+const MARATHON_PACE = 340; // 5'40/km en secondes
+
+const state = {
+  activities: [],
+  events: [],
+  wellness: [],
+  settings: null,
+  feel: {}, // ressenti en cours d'édition
+  feelOriginal: {},
+};
+
+// ---------- Utilitaires ----------
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function iso(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function addDays(d, n) {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+function parseDay(s) {
+  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+function monday(d) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const wd = (x.getDay() + 6) % 7;
+  return addDays(x, -wd);
+}
+const TODAY = () => iso(new Date());
+
+function fmtDay(s, opts = { weekday: "long", day: "numeric", month: "short" }) {
+  return parseDay(s).toLocaleDateString("fr-FR", opts);
+}
+function fmtDur(sec) {
+  if (!sec) return "–";
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return h ? `${h}h${String(m).padStart(2, "0")}` : `${m} min`;
+}
+function fmtPace(secPerKm) {
+  if (!secPerKm || !isFinite(secPerKm)) return "–";
+  let m = Math.floor(secPerKm / 60);
+  let s = Math.round(secPerKm % 60);
+  if (s === 60) { m += 1; s = 0; }
+  return `${m}'${String(s).padStart(2, "0")}/km`;
+}
+const km = (m) => (m ? (m / 1000).toFixed(1).replace(".", ",") : "0");
+const isRun = (a) => /run/i.test(a.type || "");
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* vide */ }
+  if (!res.ok) throw new Error((data && (data.error || data.message)) || `Erreur ${res.status}`);
+  return data;
+}
+
+let statusTimer;
+function status(msg, kind = "") {
+  const el = $("#status");
+  el.textContent = msg;
+  el.className = "status " + kind;
+  el.hidden = false;
+  clearTimeout(statusTimer);
+  if (kind !== "error") statusTimer = setTimeout(() => (el.hidden = true), 5000);
+}
+
+// ---------- Chargement des données ----------
+
+async function loadAll() {
+  status("Chargement des données Intervals.icu…");
+  const today = new Date();
+  try {
+    const [activities, events, wellness, settings] = await Promise.all([
+      api("GET", `/api/activities?oldest=${iso(addDays(monday(today), -7 * 16))}&newest=${iso(today)}`),
+      api("GET", `/api/events?oldest=${iso(addDays(today, -7))}&newest=${iso(addDays(today, 35))}`),
+      api("GET", `/api/wellness?oldest=${iso(addDays(today, -90))}&newest=${iso(today)}`),
+      api("GET", "/api/sport-settings").catch(() => null),
+    ]);
+    state.activities = (activities || []).sort((a, b) => (a.start_date_local < b.start_date_local ? 1 : -1));
+    state.events = (events || []).filter((e) => e.category === "WORKOUT").sort((a, b) => (a.start_date_local > b.start_date_local ? 1 : -1));
+    state.wellness = (wellness || []).sort((a, b) => (a.id > b.id ? 1 : -1));
+    state.settings = settings;
+    renderAll();
+    $("#status").hidden = true;
+  } catch (e) {
+    status("Impossible de charger les données : " + e.message, "error");
+  }
+}
+
+function renderAll() {
+  renderAlert();
+  renderDashboard();
+  renderPlanned();
+  renderRateList();
+  renderProgress();
+  renderSettings();
+  loadFeelForm($("#feel-date").value);
+}
+
+// ---------- Règle de sécurité : douleur ----------
+
+const INJURY_LABELS = ["Aucune", "Tiraillement", "Mal", "Blessé"];
+
+function recentPain() {
+  const since = iso(addDays(new Date(), -2));
+  return state.wellness
+    .filter((w) => w.id >= since && ((w.injury || 0) >= 2 || (w.soreness || 0) >= 3))
+    .pop();
+}
+
+function renderAlert() {
+  const w = recentPain();
+  const zone = $("#alert-zone");
+  if (!w) { zone.innerHTML = ""; return; }
+  const severe = (w.injury || 0) >= 3;
+  const what = (w.injury || 0) >= 2 ? `blessure : ${INJURY_LABELS[w.injury - 1].toLowerCase()}` : "douleurs musculaires fortes";
+  zone.innerHTML = `<div class="alert">
+    <b>⚠️ Douleur signalée le ${esc(fmtDay(w.id, { day: "numeric", month: "long" }))} (${esc(what)})</b>
+    ${severe
+      ? "Repos recommandé. Consulte un médecin ou un kiné avant de reprendre la course."
+      : "Pas de séance intense. Repos ou footing très léger uniquement s'il est totalement indolore. Si la douleur persiste ou s'aggrave, consulte un médecin ou un kiné."}
+    Les séances prévues ces prochains jours sont à alléger ou à remplacer par du repos.
+  </div>`;
+}
+
+// ---------- Tableau de bord ----------
+
+function weekStats(mondayDate) {
+  const start = iso(mondayDate);
+  const end = iso(addDays(mondayDate, 6));
+  const runs = state.activities.filter((a) => isRun(a) && a.start_date_local.slice(0, 10) >= start && a.start_date_local.slice(0, 10) <= end);
+  const dist = runs.reduce((s, a) => s + (a.distance || 0), 0);
+  const time = runs.reduce((s, a) => s + (a.moving_time || 0), 0);
+  const load = runs.reduce((s, a) => s + (a.icu_training_load || 0), 0);
+  return { runs, dist, time, load, start, end };
+}
+
+function latestFitness() {
+  const today = TODAY();
+  return [...state.wellness].reverse().find((w) => w.id <= today && w.ctl != null);
+}
+
+function renderDashboard() {
+  const mon = monday(new Date());
+  const cur = weekStats(mon);
+  const prev = weekStats(addDays(mon, -7));
+  const plannedThisWeek = state.events.filter((e) => {
+    const d = e.start_date_local.slice(0, 10);
+    return d >= cur.start && d <= cur.end;
+  });
+  const delta = prev.dist ? Math.round(((cur.dist - prev.dist) / prev.dist) * 100) : null;
+  $("#week-card").innerHTML = `
+    <h2>Cette semaine</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="v">${km(cur.dist)} km</div><div class="l">courus</div></div>
+      <div class="kpi"><div class="v">${cur.runs.length}</div><div class="l">sortie(s) / ${plannedThisWeek.length} prévue(s)</div></div>
+      <div class="kpi"><div class="v">${fmtDur(cur.time)}</div><div class="l">de course</div></div>
+    </div>
+    <p class="sub">Semaine dernière : ${km(prev.dist)} km${delta !== null ? ` · évolution ${delta > 0 ? "+" : ""}${delta} %` : ""}</p>`;
+
+  const f = latestFitness();
+  if (f) {
+    const form = Math.round(f.ctl - f.atl);
+    const formTxt = form < -20 ? "fatigue élevée : prudence" : form < -10 ? "en charge" : form <= 5 ? "équilibré" : "frais";
+    $("#form-card").innerHTML = `
+      <h2>Forme</h2>
+      <div class="kpis">
+        <div class="kpi"><div class="v" style="color:var(--ctl)">${Math.round(f.ctl)}</div><div class="l">condition</div></div>
+        <div class="kpi"><div class="v" style="color:var(--atl)">${Math.round(f.atl)}</div><div class="l">fatigue</div></div>
+        <div class="kpi"><div class="v">${form > 0 ? "+" : ""}${form}</div><div class="l">forme</div></div>
+      </div>
+      <p class="sub">${formTxt}${f.restingHR ? ` · FC repos ${f.restingHR}` : ""}</p>`;
+  } else {
+    $("#form-card").innerHTML = `<h2>Forme</h2><p class="empty">Pas encore assez de données.</p>`;
+  }
+
+  const todayW = state.wellness.find((w) => w.id === TODAY());
+  const filled = todayW && ["fatigue", "soreness", "mood", "motivation", "injury", "sleepQuality"].some((k) => todayW[k]);
+  const todayEv = state.events.filter((e) => e.start_date_local.slice(0, 10) === TODAY());
+  $("#today-card").innerHTML = `
+    <h2>Aujourd'hui</h2>
+    ${todayEv.length ? todayEv.map((e) => `<div class="title">${esc(e.name)}</div>`).join("") : `<p class="sub">Pas de séance prévue.</p>`}
+    <p class="sub">${filled ? "✅ Ressenti du jour enregistré" : "Ressenti du jour non renseigné"}</p>
+    <button class="ghost small" data-goto="feel">${filled ? "Modifier mon ressenti" : "Saisir mon ressenti"}</button>`;
+
+  // Prochaines séances
+  const today = TODAY();
+  const limit = iso(addDays(new Date(), 14));
+  const up = state.events.filter((e) => {
+    const d = e.start_date_local.slice(0, 10);
+    return d >= today && d <= limit;
+  });
+  $("#upcoming").innerHTML = up.length
+    ? `<div class="list">${up.map((e) => eventItem(e)).join("")}</div>`
+    : `<p class="empty">Aucune séance prévue dans les 14 prochains jours.</p>`;
+
+  const recent = state.activities.filter(isRun).slice(0, 8);
+  $("#recent").innerHTML = recent.length
+    ? `<div class="list">${recent.map((a) => activityItem(a)).join("")}</div>`
+    : `<p class="empty">Aucune sortie récente.</p>`;
+}
+
+function eventDuration(e) {
+  return e.moving_time || (e.workout_doc && e.workout_doc.duration) || 0;
+}
+
+function eventItem(e, withButtons = false) {
+  const d = e.start_date_local.slice(0, 10);
+  const done = state.activities.some((a) => a.paired_event_id === e.id);
+  const inWatchWindow = d >= TODAY() && d <= iso(addDays(new Date(), 6));
+  const dur = eventDuration(e);
+  const dist = e.distance || (e.workout_doc && e.workout_doc.distance);
+  return `<div class="item ${d === TODAY() ? "today" : ""} ${done ? "done" : ""}">
+    <div>
+      <div class="when">${esc(fmtDay(d))}</div>
+      <div class="title">${esc(e.name)}
+        ${done ? '<span class="badge ok">réalisée</span>' : inWatchWindow ? '<span class="badge watch">sur la montre</span>' : ""}
+      </div>
+      <div class="meta">${dur ? fmtDur(dur) : ""}${dist ? ` · ${km(dist)} km` : ""}${e.icu_training_load ? ` · charge ${Math.round(e.icu_training_load)}` : ""}</div>
+    </div>
+    ${withButtons && !done ? `<div class="btns">
+      <button class="ghost small" data-edit="${e.id}">Modifier</button>
+      <button class="ghost small danger" data-del="${e.id}">Supprimer</button>
+    </div>` : ""}
+  </div>`;
+}
+
+const FEEL_LABELS = ["Très bien", "Bien", "Normal", "Pas terrible", "Mauvais"];
+
+function activityItem(a, withRate = false) {
+  const pace = a.distance ? a.moving_time / (a.distance / 1000) : null;
+  const rated = a.icu_rpe ? `RPE ${a.icu_rpe}${a.feel ? ` · ${FEEL_LABELS[a.feel - 1] || ""}` : ""}` : "";
+  return `<div class="item">
+    <div>
+      <div class="when">${esc(fmtDay(a.start_date_local))}</div>
+      <div class="title">${esc(a.name || "Course")}</div>
+      <div class="meta">${km(a.distance)} km · ${fmtDur(a.moving_time)} · ${fmtPace(pace)}${a.average_heartrate ? ` · ${Math.round(a.average_heartrate)} bpm` : ""}${a.icu_training_load ? ` · charge ${Math.round(a.icu_training_load)}` : ""}</div>
+      ${rated ? `<div class="meta">${esc(rated)}</div>` : ""}
+    </div>
+    ${withRate ? `<div class="btns"><button class="ghost small" data-rate="${esc(a.id)}">${a.icu_rpe ? "Modifier" : "Noter"}</button></div>` : ""}
+  </div>`;
+}
+
+// ---------- Séances ----------
+
+function renderPlanned() {
+  const today = TODAY();
+  const list = state.events.filter((e) => e.start_date_local.slice(0, 10) >= today);
+  $("#planned").innerHTML = list.length
+    ? `<div class="list">${list.map((e) => eventItem(e, true)).join("")}</div>`
+    : `<p class="empty">Aucune séance prévue.</p>`;
+}
+
+const TEMPLATES = {
+  footing: {
+    name: "Footing facile",
+    desc: "Footing en aisance respiratoire (tu peux parler)\n- 40m 75-82% Pace",
+  },
+  seuil: {
+    name: "Seuil 3 x 8 min",
+    desc: "Échauffement\n- 20m 75-82% Pace\n\n3x\n- 8m 97-103% Pace\n- 2m 70-78% Pace\n\nRetour au calme\n- 10m 75-82% Pace",
+  },
+  vma: {
+    name: "VMA 10 x 400 m",
+    desc: "Échauffement\n- 20m 75-82% Pace\n\n10x\n- 400mtr 115-120% Pace\n- 1m30s 60-70% Pace\n\nRetour au calme\n- 10m 75-82% Pace",
+  },
+  longue: {
+    name: "Sortie longue",
+    desc: "Sortie longue en endurance, régulière\n- 70m 75-82% Pace",
+  },
+  test: {
+    name: "Test VMA - demi-Cooper 6 min",
+    desc: "Test VMA demi-Cooper : la plus grande distance possible en 6 min, à allure régulière. Idéalement sur piste. VMA (km/h) = distance en mètres / 100. Ne pas faire si douleur, maladie ou grosse fatigue.\n\nÉchauffement\n- Footing très facile 20m\n\n3x\n- Accélération progressive 20s\n- Trot 1m40s\n\n- Récupération trot 2m\n\nTest\n- TEST 6 MIN à fond régulier 6m\n\nRetour au calme\n- Footing très facile 10m",
+  },
+};
+
+function thresholdPace() {
+  return state.settings && state.settings.threshold_pace ? Number(state.settings.threshold_pace) : null;
+}
+
+function checkPaceWarning() {
+  const usesPace = /%\s*pace/i.test($("#wk-desc").value) || /\/km\s*pace/i.test($("#wk-desc").value);
+  $("#wk-pace-warning").hidden = !(usesPace && !thresholdPace());
+}
+
+function resetWorkoutForm() {
+  $("#wk-form").reset();
+  $("#wk-edit-id").value = "";
+  $("#wk-date").value = TODAY();
+  $("#wk-form-title").textContent = "Nouvelle séance";
+  $("#wk-submit").textContent = "Créer et envoyer";
+  $("#wk-cancel").hidden = true;
+  checkPaceWarning();
+}
+
+async function submitWorkout(ev) {
+  ev.preventDefault();
+  const body = { date: $("#wk-date").value, name: $("#wk-name").value, description: $("#wk-desc").value };
+  const editId = $("#wk-edit-id").value;
+  if (recentPain() && body.date <= iso(addDays(new Date(), 3)) && !confirm(
+    "Tu as signalé une douleur récemment. La règle de l'application : repos ou consultation, pas de séance dure.\n\nCréer quand même cette séance ?"
+  )) return;
+  const btn = $("#wk-submit");
+  btn.disabled = true;
+  try {
+    // Modification = on crée la nouvelle version, puis on supprime l'ancienne,
+    // pour que la montre reçoive bien la nouvelle séance.
+    const created = await api("POST", "/api/events", body);
+    if (editId) await api("DELETE", `/api/events/${editId}`);
+    const dur = eventDuration(created || {});
+    status(`Séance « ${body.name} » ${editId ? "modifiée" : "créée"}${dur ? ` (${fmtDur(dur)})` : ""}.`, "ok");
+    resetWorkoutForm();
+    await loadAll();
+  } catch (e) {
+    status("Échec : " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function startEdit(id) {
+  const e = state.events.find((x) => String(x.id) === String(id));
+  if (!e) return;
+  $("#wk-edit-id").value = e.id;
+  $("#wk-date").value = e.start_date_local.slice(0, 10);
+  $("#wk-name").value = e.name || "";
+  $("#wk-desc").value = e.description || "";
+  $("#wk-form-title").textContent = "Modifier la séance";
+  $("#wk-submit").textContent = "Enregistrer et renvoyer";
+  $("#wk-cancel").hidden = false;
+  checkPaceWarning();
+  $("#wk-form").scrollIntoView({ behavior: "smooth" });
+}
+
+async function deleteEvent(id) {
+  const e = state.events.find((x) => String(x.id) === String(id));
+  if (!e || !confirm(`Supprimer la séance « ${e.name} » du ${fmtDay(e.start_date_local)} ?\nElle sera aussi retirée de ton calendrier Intervals.`)) return;
+  try {
+    await api("DELETE", `/api/events/${id}`);
+    status("Séance supprimée.", "ok");
+    await loadAll();
+  } catch (err) {
+    status("Échec de la suppression : " + err.message, "error");
+  }
+}
+
+// ---------- Ressenti ----------
+
+const SCALES = [
+  { key: "fatigue", name: "Fatigue", labels: ["Faible", "Moyenne", "Haute", "Extrême"] },
+  { key: "sleepQuality", name: "Qualité du sommeil", labels: ["Génial", "Bien", "Moyen", "Mal"] },
+  { key: "soreness", name: "Courbatures", labels: ["Faibles", "Moyennes", "Fortes", "Extrêmes"] },
+  { key: "stress", name: "Stress", labels: ["Faible", "Moyen", "Haut", "Extrême"] },
+  { key: "mood", name: "Humeur", labels: ["Génial", "Bien", "OK", "Grincheux"] },
+  { key: "motivation", name: "Motivation", labels: ["Extrême", "Haute", "Moyenne", "Faible"] },
+  { key: "injury", name: "Blessure / douleur", labels: INJURY_LABELS },
+];
+
+function renderScales() {
+  $("#feel-scales").innerHTML = SCALES.map(
+    (s) => `<div class="scale"><div class="name">${s.name}</div><div class="seg">${s.labels
+      .map((l, i) => `<button type="button" class="lvl${i + 1} ${state.feel[s.key] === i + 1 ? "on" : ""}" data-scale="${s.key}" data-val="${i + 1}">${l}</button>`)
+      .join("")}</div></div>`
+  ).join("");
+}
+
+function loadFeelForm(date) {
+  const w = state.wellness.find((x) => x.id === date) || {};
+  state.feel = {};
+  for (const s of SCALES) if (w[s.key]) state.feel[s.key] = w[s.key];
+  state.feelOriginal = { ...state.feel };
+  $("#feel-comments").value = w.comments || "";
+  renderScales();
+}
+
+async function submitFeel(ev) {
+  ev.preventDefault();
+  const date = $("#feel-date").value;
+  const body = {};
+  for (const s of SCALES) {
+    if (state.feel[s.key]) body[s.key] = state.feel[s.key];
+    else if (state.feelOriginal[s.key]) body[s.key] = -1; // effacer
+  }
+  body.comments = $("#feel-comments").value;
+  try {
+    await api("PUT", `/api/wellness/${date}`, body);
+    const pain = (state.feel.injury || 0) >= 2 || (state.feel.soreness || 0) >= 3;
+    status(pain
+      ? "Ressenti enregistré. Douleur signalée : repos recommandé, et consultation si elle persiste. Pas de séance intense."
+      : "Ressenti enregistré dans Intervals.icu.", pain ? "error" : "ok");
+    await loadAll();
+  } catch (e) {
+    status("Échec de l'enregistrement : " + e.message, "error");
+  }
+}
+
+function renderRateList() {
+  const list = state.activities.filter(isRun).slice(0, 6);
+  $("#rate-list").innerHTML = list.length
+    ? `<div class="list">${list.map((a) => activityItem(a, true)).join("")}</div>`
+    : `<p class="empty">Aucune sortie à noter.</p>`;
+}
+
+let rating = null;
+function openRate(id) {
+  const a = state.activities.find((x) => String(x.id) === String(id));
+  if (!a) return;
+  rating = { id: a.id, rpe: a.icu_rpe || null, feel: a.feel || null };
+  $("#rate-title").textContent = `${a.name || "Course"} · ${fmtDay(a.start_date_local)}`;
+  drawRate();
+  $("#rate-dialog").showModal();
+}
+function drawRate() {
+  $("#rpe-seg").innerHTML = Array.from({ length: 10 }, (_, i) =>
+    `<button type="button" class="${rating.rpe === i + 1 ? "on" : ""}" data-rpe="${i + 1}">${i + 1}</button>`).join("");
+  $("#feel-seg").innerHTML = FEEL_LABELS.map((l, i) =>
+    `<button type="button" class="${rating.feel === i + 1 ? "on" : ""}" data-feelv="${i + 1}">${l}</button>`).join("");
+}
+async function saveRate() {
+  const body = {};
+  if (rating.rpe) body.icu_rpe = rating.rpe;
+  if (rating.feel) body.feel = rating.feel;
+  if (!Object.keys(body).length) return;
+  try {
+    await api("PUT", `/api/activity/${rating.id}`, body);
+    status("Sortie notée.", "ok");
+    await loadAll();
+  } catch (e) {
+    status("Échec : " + e.message, "error");
+  }
+}
+
+// ---------- Progression (graphiques SVG) ----------
+
+function renderProgress() {
+  const mon = monday(new Date());
+  const weeks = [];
+  for (let i = 15; i >= 0; i--) weeks.push(weekStats(addDays(mon, -7 * i)));
+
+  // Volume hebdo
+  const W = 720, H = 220, P = 28;
+  const maxKm = Math.max(10, ...weeks.map((w) => w.dist / 1000));
+  const bw = (W - P * 2) / weeks.length;
+  let bars = "";
+  weeks.forEach((w, i) => {
+    const v = w.dist / 1000;
+    const h = (v / maxKm) * (H - P * 2);
+    const prev = i > 0 ? weeks[i - 1].dist / 1000 : 0;
+    const jump = prev > 0 && v > prev * 1.1;
+    const x = P + i * bw + 4;
+    bars += `<rect x="${x}" y="${H - P - h}" width="${bw - 8}" height="${h}" rx="3" fill="${jump ? "#d97706" : "#c2410c"}" opacity="${i === weeks.length - 1 ? 0.55 : 1}"><title>${km(w.dist)} km</title></rect>`;
+    if (v > 0) bars += `<text x="${x + (bw - 8) / 2}" y="${H - P - h - 4}" text-anchor="middle">${Math.round(v)}</text>`;
+    if (i % 2 === 0) bars += `<text x="${x + (bw - 8) / 2}" y="${H - 8}" text-anchor="middle">${parseDay(w.start).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}</text>`;
+  });
+  $("#chart-volume").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Volume hebdomadaire">${bars}
+    <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#e5e2dc"/></svg>
+    <p class="legend"><span class="dot" style="background:#d97706"></span> hausse de plus de 10 % par rapport à la semaine précédente · semaine en cours en clair</p>`;
+
+  // Condition / fatigue
+  const pts = state.wellness.filter((w) => w.ctl != null && w.id <= TODAY());
+  if (pts.length > 1) {
+    const maxY = Math.max(10, ...pts.map((p) => Math.max(p.ctl, p.atl || 0)));
+    const xs = (i) => P + (i / (pts.length - 1)) * (W - P * 2);
+    const ys = (v) => H - P - (v / maxY) * (H - P * 2);
+    const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${pts.map((p, i) => `${xs(i).toFixed(1)},${ys(p[k] || 0).toFixed(1)}`).join(" ")}"/>`;
+    $("#chart-fitness").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+      <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#e5e2dc"/>
+      ${line("atl", "#db2777")}${line("ctl", "#2563eb")}
+      <text x="${P}" y="${H - 8}">${esc(fmtDay(pts[0].id, { day: "numeric", month: "short" }))}</text>
+      <text x="${W - P}" y="${H - 8}" text-anchor="end">aujourd'hui</text>
+      <text x="${P}" y="${P - 8}">${Math.round(maxY)}</text></svg>`;
+  } else {
+    $("#chart-fitness").innerHTML = `<p class="empty">Pas encore assez de données.</p>`;
+  }
+
+  // Allure moyenne hebdo
+  const pw = weeks.map((w) => (w.dist > 0 ? w.time / (w.dist / 1000) : null));
+  const valid = pw.filter(Boolean);
+  if (valid.length > 1) {
+    const lo = Math.min(...valid, MARATHON_PACE) - 15;
+    const hi = Math.max(...valid, MARATHON_PACE) + 15;
+    const xs = (i) => P + 20 + (i / (pw.length - 1)) * (W - P * 2 - 20);
+    const ys = (v) => P + ((v - lo) / (hi - lo)) * (H - P * 2); // plus rapide = plus haut
+    const dots = pw.map((v, i) => (v ? `<circle cx="${xs(i)}" cy="${ys(v)}" r="4" fill="#c2410c"><title>${fmtPace(v)}</title></circle>` : "")).join("");
+    const path = pw.map((v, i) => (v ? `${xs(i).toFixed(1)},${ys(v).toFixed(1)}` : null)).filter(Boolean).join(" ");
+    $("#chart-pace").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+      <line x1="${P}" x2="${W - P}" y1="${ys(MARATHON_PACE)}" y2="${ys(MARATHON_PACE)}" stroke="#15803d" stroke-dasharray="6 5"/>
+      <text x="${W - P}" y="${ys(MARATHON_PACE) - 5}" text-anchor="end" style="fill:#15803d">5'40</text>
+      <polyline fill="none" stroke="#c2410c" stroke-width="2" points="${path}"/>${dots}
+      <text x="${P}" y="${P}">${fmtPace(lo)}</text><text x="${P}" y="${H - P}">${fmtPace(hi)}</text></svg>`;
+  } else {
+    $("#chart-pace").innerHTML = `<p class="empty">Pas encore assez de données.</p>`;
+  }
+}
+
+// ---------- Réglages ----------
+
+function renderSettings() {
+  const s = state.settings;
+  if (!s) {
+    $("#current-settings").innerHTML = `<p class="empty">Réglages course à pied introuvables.</p>`;
+    return;
+  }
+  const tp = thresholdPace();
+  $("#current-settings").innerHTML = `<table class="paces">
+    <tr><td>Allure seuil</td><td>${tp ? fmtPace(1000 / tp) : "<span class='danger'>non renseignée</span>"}</td></tr>
+    <tr><td>FC max</td><td>${s.max_hr || "–"}</td></tr>
+    <tr><td>FC seuil</td><td>${s.lthr || "–"}</td></tr>
+  </table>
+  ${tp ? "" : `<div class="warn">Sans allure seuil, les cibles d'allure n'arrivent pas sur ta montre. Fais le test VMA puis enregistre le résultat ci-contre.</div>`}
+  <p class="muted">La FC max de 200 est peut-être une valeur par défaut : si elle est fausse, toutes tes zones de FC le sont aussi.</p>`;
+  renderVma();
+}
+
+function renderVma() {
+  const d = Number($("#vma-dist").value);
+  if (!d || d < 600) {
+    $("#vma-result").innerHTML = `<p class="muted">Saisis ta distance pour calculer ta VMA et tes allures.</p>`;
+    return;
+  }
+  const vma = d / 100; // km/h
+  const pace = (pct) => 3600 / (vma * pct);
+  const thresholdMs = (vma * 0.85) / 3.6;
+  const marathonPct = Math.round((3600 / MARATHON_PACE / vma) * 100);
+  $("#vma-result").innerHTML = `
+    <p><span class="big">${vma.toFixed(1).replace(".", ",")} km/h</span> <span class="sub">de VMA</span></p>
+    <table class="paces">
+      <tr><td>Footing / endurance (65-75 % VMA)</td><td>${fmtPace(pace(0.75))} à ${fmtPace(pace(0.65))}</td></tr>
+      <tr><td>Allure marathon visée (5'40/km)</td><td>${marathonPct} % VMA</td></tr>
+      <tr><td>Seuil (≈ 85 % VMA)</td><td>${fmtPace(pace(0.85))}</td></tr>
+      <tr><td>VMA (100 %)</td><td>${fmtPace(pace(1))}</td></tr>
+      <tr><td>400 m à VMA</td><td>${Math.round(400 / (vma / 3.6))} s</td></tr>
+    </table>
+    <p class="muted">${marathonPct > 80
+      ? "Ton allure marathon visée est encore exigeante par rapport à ta VMA actuelle : la préparation va servir à la rapprocher."
+      : "Ton allure marathon visée est cohérente avec ta VMA actuelle."}</p>
+    <button class="primary" id="save-threshold" data-ms="${thresholdMs.toFixed(4)}">Enregistrer l'allure seuil (${fmtPace(pace(0.85))}) dans Intervals</button>`;
+}
+
+async function saveThreshold(ms) {
+  if (!confirm(`Enregistrer ${fmtPace(1000 / ms)} comme allure seuil course à pied dans Intervals.icu ?\nToutes tes cibles d'allure (en %) seront calculées à partir de cette valeur.`)) return;
+  try {
+    await api("PUT", "/api/sport-settings", { threshold_pace: Number(ms) });
+    status("Allure seuil enregistrée.", "ok");
+    await loadAll();
+  } catch (e) {
+    status("Échec : " + e.message, "error");
+  }
+}
+
+// ---------- Événements de l'interface ----------
+
+function showTab(name) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === name));
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.classList.contains("tab")) return showTab(t.dataset.tab);
+  if (t.dataset.goto) return showTab(t.dataset.goto);
+  if (t.dataset.tpl) {
+    const tpl = TEMPLATES[t.dataset.tpl];
+    $("#wk-name").value = tpl.name;
+    $("#wk-desc").value = tpl.desc;
+    return checkPaceWarning();
+  }
+  if (t.dataset.edit) return startEdit(t.dataset.edit);
+  if (t.dataset.del) return deleteEvent(t.dataset.del);
+  if (t.dataset.rate) return openRate(t.dataset.rate);
+  if (t.dataset.scale) {
+    const v = Number(t.dataset.val);
+    state.feel[t.dataset.scale] = state.feel[t.dataset.scale] === v ? undefined : v;
+    return renderScales();
+  }
+  if (t.dataset.rpe) { rating.rpe = Number(t.dataset.rpe); return drawRate(); }
+  if (t.dataset.feelv) { rating.feel = Number(t.dataset.feelv); return drawRate(); }
+  if (t.id === "save-threshold") return saveThreshold(t.dataset.ms);
+  if (t.id === "wk-cancel") return resetWorkoutForm();
+  if (t.id === "refresh") return loadAll();
+});
+
+$("#wk-form").addEventListener("submit", submitWorkout);
+$("#wk-desc").addEventListener("input", checkPaceWarning);
+$("#feel-form").addEventListener("submit", submitFeel);
+$("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
+$("#vma-dist").addEventListener("input", renderVma);
+$("#rate-dialog").addEventListener("close", () => {
+  if ($("#rate-dialog").returnValue === "ok") saveRate();
+});
+
+$("#feel-date").value = TODAY();
+$("#feel-date").max = TODAY();
+resetWorkoutForm();
+renderScales();
+loadAll();

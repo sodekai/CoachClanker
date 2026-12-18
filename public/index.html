@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coach Marathon</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">🏃</span>
+      <div>
+        <h1>Coach Marathon</h1>
+        <p class="goal">Bordeaux · nov. 2027 · objectif &lt; 4h (5'40/km)</p>
+      </div>
+    </div>
+    <button id="refresh" class="ghost" title="Recharger les données">↻ Actualiser</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="dashboard">Tableau de bord</button>
+    <button class="tab" data-tab="workouts">Séances</button>
+    <button class="tab" data-tab="feel">Ressenti</button>
+    <button class="tab" data-tab="progress">Progression</button>
+    <button class="tab" data-tab="settings">Réglages</button>
+  </nav>
+
+  <div id="alert-zone"></div>
+  <div id="status" class="status" hidden></div>
+
+  <main>
+    <!-- TABLEAU DE BORD -->
+    <section id="dashboard" class="panel active">
+      <div class="grid3">
+        <div class="card" id="week-card"></div>
+        <div class="card" id="form-card"></div>
+        <div class="card" id="today-card"></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h2>Prochaines séances</h2>
+          <div id="upcoming"></div>
+        </div>
+        <div class="card">
+          <h2>Dernières sorties</h2>
+          <div id="recent"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SÉANCES -->
+    <section id="workouts" class="panel">
+      <div class="grid2">
+        <div class="card">
+          <h2 id="wk-form-title">Nouvelle séance</h2>
+          <form id="wk-form">
+            <input type="hidden" id="wk-edit-id">
+            <div class="row">
+              <label>Date <input type="date" id="wk-date" required></label>
+              <label class="grow">Nom <input type="text" id="wk-name" required maxlength="120" placeholder="ex. Seuil 3 x 8 min"></label>
+            </div>
+            <div class="templates">
+              <span>Modèles :</span>
+              <button type="button" data-tpl="footing">Footing</button>
+              <button type="button" data-tpl="seuil">Seuil 3×8'</button>
+              <button type="button" data-tpl="vma">VMA 10×400</button>
+              <button type="button" data-tpl="longue">Sortie longue</button>
+              <button type="button" data-tpl="test">Test VMA</button>
+            </div>
+            <label>Déroulé de la séance
+              <textarea id="wk-desc" rows="12" spellcheck="false" placeholder="Échauffement&#10;- 20m 70-80% Pace&#10;&#10;3x&#10;- 8m 97-103% Pace&#10;- 2m 60-70% Pace"></textarea>
+            </label>
+            <div id="wk-pace-warning" class="warn" hidden>
+              ⚠️ Cette séance utilise des cibles d'allure, mais ton allure seuil n'est pas renseignée :
+              la montre afficherait « pas de cible ». Règle-la d'abord dans l'onglet <b>Réglages</b>.
+            </div>
+            <div class="actions">
+              <button type="submit" class="primary" id="wk-submit">Créer et envoyer</button>
+              <button type="button" class="ghost" id="wk-cancel" hidden>Annuler la modification</button>
+            </div>
+          </form>
+          <details class="help">
+            <summary>Aide : comment écrire une séance</summary>
+            <ul>
+              <li>Une étape = une ligne qui commence par <code>-</code></li>
+              <li>Durée : <code>20m</code> (minutes), <code>1m30s</code>, <code>45s</code></li>
+              <li>Distance : <code>400mtr</code> (mètres), <code>2km</code> — attention, <code>m</code> seul = minutes</li>
+              <li>Répétitions : une ligne <code>10x</code>, puis les étapes à répéter, puis une ligne vide</li>
+              <li>Allure : <code>95-100% Pace</code> = % de ton allure seuil</li>
+              <li>Pas de cible : écris juste un texte, ex. <code>- Footing facile 20m</code></li>
+              <li>Une seule sorte de cible par séance (allure <i>ou</i> FC)</li>
+            </ul>
+            <p>Les séances partent vers ta montre quand elles sont dans les 7 prochains jours.
+              Modifier une séance la supprime puis la recrée, pour que la montre reçoive la nouvelle version.</p>
+          </details>
+        </div>
+        <div class="card">
+          <h2>Séances prévues (4 semaines)</h2>
+          <div id="planned"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESSENTI -->
+    <section id="feel" class="panel">
+      <div class="grid2">
+        <div class="card">
+          <h2>Comment tu te sens ?</h2>
+          <form id="feel-form">
+            <label>Jour <input type="date" id="feel-date" required></label>
+            <div id="feel-scales"></div>
+            <label>Commentaire libre
+              <textarea id="feel-comments" rows="3" maxlength="2000" placeholder="Sommeil, douleur, contexte…"></textarea>
+            </label>
+            <div class="actions">
+              <button type="submit" class="primary">Enregistrer</button>
+            </div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Noter une sortie</h2>
+          <p class="muted">Effort perçu (1 = très facile, 10 = maximal) et sensation générale.</p>
+          <div id="rate-list"></div>
+          <div class="card-note">
+            <b>Règle de sécurité :</b> si tu signales une douleur ou une blessure, l'application te recommandera
+            le repos, ou une consultation si ça persiste. Jamais une séance plus dure.
+            Elle ne remplace pas un avis médical.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROGRESSION -->
+    <section id="progress" class="panel">
+      <div class="card">
+        <h2>Volume hebdomadaire (16 semaines)</h2>
+        <p class="muted">Repère : ne pas augmenter de plus de 10 % d'une semaine à l'autre.</p>
+        <div id="chart-volume" class="chart"></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h2>Condition physique et fatigue (90 jours)</h2>
+          <div id="chart-fitness" class="chart"></div>
+          <p class="legend"><span class="dot ctl"></span> Condition (charge long terme) <span class="dot atl"></span> Fatigue (charge court terme)</p>
+        </div>
+        <div class="card">
+          <h2>Allure moyenne par semaine</h2>
+          <div id="chart-pace" class="chart"></div>
+          <p class="muted">Ligne pointillée : allure marathon visée (5'40/km).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- RÉGLAGES -->
+    <section id="settings" class="panel">
+      <div class="grid2">
+        <div class="card">
+          <h2>Résultat du test VMA (demi-Cooper)</h2>
+          <form id="vma-form">
+            <label>Distance parcourue en 6 minutes (mètres)
+              <input type="number" id="vma-dist" min="600" max="2600" step="5" placeholder="ex. 1450">
+            </label>
+          </form>
+          <div id="vma-result"></div>
+        </div>
+        <div class="card">
+          <h2>Réglages actuels (course à pied)</h2>
+          <div id="current-settings"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="rate-dialog">
+    <form method="dialog" id="rate-form">
+      <h3 id="rate-title">Noter la sortie</h3>
+      <label>Effort perçu (RPE)</label>
+      <div class="seg" id="rpe-seg"></div>
+      <label>Sensation</label>
+      <div class="seg" id="feel-seg"></div>
+      <div class="actions">
+        <button value="cancel" class="ghost">Annuler</button>
+        <button value="ok" class="primary" id="rate-ok">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

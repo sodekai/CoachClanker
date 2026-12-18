@@ -1,0 +1,3 @@
+# Ne jamais versionner la clé API
+.env
+node_modules/
