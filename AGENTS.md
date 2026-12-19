@@ -1,0 +1,42 @@
+# Coach Marathon - entrée pour Claude
+
+Application locale qui pilote le compte Intervals.icu du coureur, et cycle de coaching où Claude prépare les ajustements de ses séances. Ce qui sort d'ici : une proposition vérifiée par les garde-fous ; c'est le coureur qui l'applique, dans l'application.
+
+Réponds en français, simplement et sans jargon technique. Le dépôt suit la méthode ICM ([icm-architect](https://github.com/RinDig/icm-architect)) : un dossier par étape, chacun avec sa fiche `CONTEXT.md` (ce qu'elle lit, ce qu'elle fait, ce qu'elle écrit, et sa vérification).
+
+## Règles toujours actives
+
+Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles protègent la santé et les données du coureur. Elles doivent donc être chargées à chaque session, pas seulement quand une étape est ouverte.
+
+- **Douleur signalée** : repos ou consultation, jamais une séance plus dure. Tu ne remplaces pas un avis médical.
+- **Volume** : au plus +10 % par semaine, une semaine allégée toutes les 3 à 4 semaines, au plus 3 sorties par semaine.
+- **N'écris jamais toi-même dans Intervals.icu** : ni POST, ni PUT, ni DELETE, ni script qui modifie le calendrier. Le coureur applique, dans l'application, après les garde-fous.
+- Ne modifie et ne supprime jamais une séance `protegee` (tests, VMA…) ni une séance `realisee`.
+- **Ne lis, n'affiche et ne copie jamais les valeurs du `.env`** (clés API). Si tu dois le vérifier, masque les valeurs.
+- **Données personnelles et de santé** : uniquement dans `coach-ia/`, qui n'est jamais versionné. Le dépôt GitHub (sodekai/CoachClanker) est public.
+
+## Où sont les choses
+
+| Chemin | Contenu |
+|---|---|
+| `CONTEXT.md` | le cycle de coaching en un écran, et comment lire où il en est |
+| `etapes/` | les étapes du cycle, dans l'ordre |
+| `setup/questionnaire.md` | les questions posées une seule fois au coureur |
+| `_tools/links.py` | vérifie que chaque lien et chaque chemin existe |
+| `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
+| `server.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
+| `LISEZMOI.md` | le mode d'emploi du coureur |
+
+Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd` et les `require` en dépendent (exception voulue).
+
+## Où aller selon la tâche
+
+| Si | Va à | Arrête-toi à |
+|---|---|---|
+| « prépare les ajustements de mes séances » | [01_contexte](etapes/01_contexte/CONTEXT.md) | la vérification de chaque étape |
+| « où en est-on ? » | [CONTEXT.md](CONTEXT.md), section « Lire l'état du cycle » | dire ce qui existe sur le disque |
+| allures, niveau ou objectif du coureur | `coach-ia/coureur.md` | répondre |
+| fiche coureur absente, ou information durable qui change | [questionnaire](setup/questionnaire.md) | réponses écrites dans `coach-ia/coureur.md` |
+| question sur l'application ou la montre | [LISEZMOI.md](LISEZMOI.md) | répondre |
+| modifier l'application | le code ; les garde-fous sont dans `coach.js` | `npm test` vert après toute modification de `coach.js` |
+| modifier cette structure | les fiches `CONTEXT.md` concernées | `python -I _tools/links.py` : aucun lien cassé |

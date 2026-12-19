@@ -2,11 +2,13 @@
 // (Claude Code, inclus dans l'abonnement), sans API payante. LECTURE SEULE : n'écrit jamais dans Intervals.icu.
 //
 //   node --env-file=.env coach-cli.js contexte   -> écrit coach-ia/contexte.json (tes données + consignes + format)
-//   node --env-file=.env coach-cli.js verifier   -> passe coach-ia/proposition.json aux garde-fous et affiche le résultat
+//   node --env-file=.env coach-cli.js verifier   -> passe coach-ia/proposition.json aux garde-fous, affiche le résultat
+//                                                  et écrit le verdict dans coach-ia/check.md
 //
 // Ensuite, dans l'application : onglet Coach IA > « Charger la proposition préparée », tu coches, tu appliques.
 
 const fs = require("node:fs");
+const path = require("node:path");
 const coach = require("./coach");
 
 const KEY = process.env.INTERVALS_API_KEY;
@@ -49,13 +51,37 @@ async function contexte() {
   }
 }
 
+// Verdict écrit sur le disque (méthode ICM, voir etapes/02_proposition/CONTEXT.md) :
+// 1re ligne « pass » ou « fail: <raison> », 2e ligne le jour pour lequel la proposition a été préparée.
+const FICHIER_CHECK = path.join(coach.DOSSIER_IA, "check.md");
+
+function ecrireCheck(verdict, pour, details = []) {
+  const lignes = [verdict, `proposition du ${pour || "?"}`, `vérifiée le ${new Date().toLocaleString("fr-FR")}`, ...details];
+  fs.mkdirSync(coach.DOSSIER_IA, { recursive: true });
+  fs.writeFileSync(FICHIER_CHECK, lignes.join("\n") + "\n");
+  console.log(`\nVerdict écrit dans coach-ia/check.md : ${verdict}`);
+}
+
 async function verifier() {
   if (!fs.existsSync(coach.FICHIER_PROPOSITION)) {
-    console.error("coach-ia/proposition.json introuvable.");
+    ecrireCheck("fail: coach-ia/proposition.json introuvable", null);
     process.exit(1);
   }
-  const brut = JSON.parse(fs.readFileSync(coach.FICHIER_PROPOSITION, "utf8"));
-  const r = await coach.proposer(intervals, { mode: "fichier", brut });
+  let brut;
+  try {
+    brut = JSON.parse(fs.readFileSync(coach.FICHIER_PROPOSITION, "utf8"));
+  } catch {
+    ecrireCheck("fail: coach-ia/proposition.json illisible (JSON invalide)", null);
+    process.exit(1);
+  }
+  const pour = typeof brut.aujourdhui === "string" ? brut.aujourdhui : null;
+  let r;
+  try {
+    r = await coach.proposer(intervals, { mode: "fichier", brut });
+  } catch (e) {
+    ecrireCheck(`fail: vérification impossible : ${e.message}`, pour);
+    throw e;
+  }
   if (r.source === "regle_douleur") console.log("⚠️  Douleur signalée : proposition remplacée par la règle de repos.\n");
   const lib = { garder: "GARDER   ", modifier: "MODIFIER ", supprimer: "SUPPRIMER", ajouter: "AJOUTER  " };
   for (const c of r.changes) {
@@ -67,8 +93,19 @@ async function verifier() {
   for (const w of r.semaines) {
     console.log(`  ${w.semaine} : ${w.km_avant} → ${w.km_apres} km (plafond ${w.plafond_km}${w.allegee ? ", allégée" : ""}), ${w.sorties} sortie(s)`);
   }
-  const bloquees = r.changes.filter((c) => !c.ok).length;
-  console.log(`\n${bloquees ? bloquees + " proposition(s) bloquée(s) : corrige le fichier ou explique pourquoi." : "Tout passe les garde-fous."}`);
+  const bloquees = r.changes.filter((c) => !c.ok);
+  console.log(`\n${bloquees.length ? bloquees.length + " proposition(s) bloquée(s) : corrige le fichier ou explique pourquoi." : "Tout passe les garde-fous."}`);
+
+  let verdict = "pass";
+  if (pour !== r.aujourdhui) {
+    verdict = `fail: proposition préparée pour le ${pour || "? (champ aujourdhui absent)"}, contexte du ${r.aujourdhui} : refais le cycle`;
+  } else if (bloquees.length) {
+    verdict = `fail: ${bloquees.length} changement(s) bloqué(s) par les garde-fous`;
+  }
+  const details = [];
+  if (r.source === "regle_douleur") details.push("Douleur signalée : l'application remplace la proposition par sa règle de repos.");
+  for (const c of bloquees) for (const b of c.blocages) details.push(`- ${c.action} ${c.date} ${c.nom} : ${b}`);
+  ecrireCheck(verdict, pour, details);
 }
 
 const cmd = process.argv[2];

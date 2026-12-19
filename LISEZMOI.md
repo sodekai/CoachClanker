@@ -20,13 +20,18 @@ un bandeau rouge recommande le repos ou une consultation. L'application ne rempl
 ## Coach IA : comment l'utiliser (avec ton abonnement Claude, sans API payante)
 
 1. Dans Claude Code, ouvert sur ce dossier, demande : « prépare les ajustements de mes séances ».
-   Claude lit tes données (`coach-cli.js contexte`), écrit sa proposition dans `coach-ia/proposition.json`,
-   puis la passe aux garde-fous (`coach-cli.js verifier`). Les consignes qu'il suit sont dans `CLAUDE.md`.
+   Claude suit les deux étapes du dossier `etapes/` : il lit tes données (`coach-cli.js contexte`), écrit sa proposition
+   dans `coach-ia/proposition.json`, puis la passe aux garde-fous (`coach-cli.js verifier`), qui écrivent leur verdict
+   dans `coach-ia/check.md`. Ses consignes sont dans `AGENTS.md` et dans la fiche `CONTEXT.md` de chaque étape.
 2. Dans l'application, onglet **Coach IA**, clique sur « Charger la proposition préparée ».
-3. Coche ce que tu acceptes, puis clique sur « Appliquer la sélection ».
+3. Coche ce que tu acceptes, puis clique sur « Appliquer la sélection ». Une séance modifiée est recréée,
+   pour repartir sur ta montre.
+
+Pour savoir où en est le cycle, demande « où en est-on ? » : Claude le lit dans les fichiers de `coach-ia/`.
 
 Claude n'écrit jamais lui-même dans Intervals.icu : c'est toi qui appliques, depuis l'application.
-Le dossier `coach-ia/` contient tes données de santé : il n'est jamais publié sur GitHub.
+Le dossier `coach-ia/` contient tes données de santé, dont ta fiche coureur (`coureur.md` : VMA, allures, objectif) :
+il n'est jamais publié sur GitHub.
 
 Autre option : le bouton « Analyse automatique (API payante) » appelle directement l'API Claude.
 Il nécessite une clé `ANTHROPIC_API_KEY` dans `.env`, et chaque analyse coûte environ 0,10 $.
@@ -72,10 +77,14 @@ Laisse la fenêtre noire ouverte pendant l'utilisation ; ferme-la pour arrêter.
 - `server.js` : petit serveur local. Il garde la clé API, n'accepte que des actions précises
   (liste blanche), et refuse les requêtes venant d'autres sites que l'application.
 - `coach-cli.js` : commandes en lecture seule utilisées par Claude (export du contexte, vérification d'une proposition).
-- `CLAUDE.md` : consignes pour Claude.
+- `AGENTS.md` : l'entrée pour Claude (règles toujours actives, où aller pour chaque tâche). `CLAUDE.md` ne fait qu'y renvoyer.
+- `CONTEXT.md`, `etapes/`, `setup/` : le cycle de coaching, organisé selon la méthode ICM : un dossier par étape, chacun avec
+  sa fiche `CONTEXT.md` (ce qu'elle lit, ce qu'elle fait, ce qu'elle écrit, et sa vérification).
+  `_tools/links.py` vérifie que les liens et les chemins de ces fiches existent.
 - `coach.js` : le coach IA (contexte envoyé à Claude, appel à l'API, garde-fous). Seule dépendance : le kit officiel `@anthropic-ai/sdk`.
 - `test/` : tests des garde-fous.
 - `public/` : l'interface (HTML, CSS, JavaScript).
-- Aucune donnée n'est stockée par l'application : tout est dans ton compte Intervals.icu.
+- L'application ne stocke aucune donnée : tout est dans ton compte Intervals.icu. Seuls les fichiers du coach IA
+  (dossier `coach-ia/`) restent sur ton PC.
 - Quand tu lances une analyse, un résumé de tes 4 dernières semaines (sorties, ressenti, forme, séances prévues)
   est envoyé à l'API Claude d'Anthropic.

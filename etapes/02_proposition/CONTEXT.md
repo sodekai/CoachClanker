@@ -1,0 +1,24 @@
+# 02_proposition - proposer et vérifier les ajustements
+
+Un seul rôle : écrire les ajustements des 14 prochains jours, puis les faire passer aux garde-fous de l'application.
+
+## Inputs
+- Working (ce cycle) : `coach-ia/contexte.json` : lis-le en entier (`donnees`, `consignes`, `format_reponse`)
+- Reference (chaque cycle) : `coach-ia/coureur.md` : allures, niveau, objectif, disponibilités
+
+Do NOT load : le fichier .env, le code de l'application (les consignes utiles sont déjà dans `contexte.json`), les cycles précédents.
+
+## Process
+1. Si un input manque, ou si `contexte.json` n'est pas du jour, arrête-toi et dis lequel : étape 01, ou questionnaire pour la fiche coureur.
+2. Si `donnees.etats.douleur_recente` n'est pas null, propose uniquement du repos et une consultation. L'application remplace de toute façon la proposition par sa règle de repos.
+3. Écris `coach-ia/proposition.json` au format `format_reponse`, en suivant `consignes`, avec en plus le champ `"aujourdhui": "<donnees.aujourdhui>"` (absent du format, mais lu par l'application). Prends les allures dans la fiche coureur. Si la fiche indique `status: à compléter`, utilise ses valeurs par défaut et rappelle au coureur les questions restantes.
+4. Run `node --env-file=.env coach-cli.js verifier`. Le script écrit `coach-ia/check.md`.
+5. Si `check.md` commence par `fail`, corrige la proposition et reviens à l'étape 4. Après toute modification de `proposition.json`, revérifie.
+6. Quand `check.md` commence par `pass` : résume au coureur ce que tu proposes et pourquoi. Dis-lui d'ouvrir l'onglet **Coach IA**, de cliquer sur « Charger la proposition préparée », de cocher les ajustements retenus et d'appliquer.
+
+## Outputs
+- `proposition.json` -> `coach-ia/`
+- `check.md` -> `coach-ia/`, écrit par le script de vérification
+
+## Check
+Le script `coach-cli.js verifier` passe la proposition aux garde-fous de l'application et écrit `coach-ia/check.md` : première ligne `pass` ou `fail: <raison>`, deuxième ligne le jour de la proposition. Un `fail` arrête le cycle ici : ne présente jamais la proposition comme valide. Ensuite, c'est le coureur qui décide et applique ; l'application refait les mêmes contrôles.
