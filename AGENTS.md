@@ -23,7 +23,10 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 | `CONTEXT.md` | le cycle de coaching en un écran, et comment lire où il en est |
 | `etapes/` | les étapes du cycle, dans l'ordre |
 | `setup/questionnaire.md` | les questions posées une seule fois au coureur |
-| `_tools/links.py` | vérifie que chaque lien et chaque chemin existe |
+| `_tools/` | `links.py` vérifie les liens et les chemins, `index.py` régénère les index, `fiches.js` vérifie les fiches |
+| `_shared/seances/` | une fiche libellée par type de séance : niveau de preuve, dose, prérequis, sources ; liste dans `_index.md` |
+| `_shared/methodes/` | une fiche libellée par grande méthode (Lydiard, Daniels…, polarisé, pyramidal, périodisation) : principes, preuves, ce qu'on peut emprunter ; liste dans `_index.md` |
+| `_templates/` | les modèles d'une nouvelle fiche de séance ou de méthode |
 | `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
 | `server.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
 | `public/seances.js` | la bibliothèque des types de séances (intérêt, quand, allure, modèle), lue par l'interface et par les consignes du coach |
@@ -38,7 +41,10 @@ Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd
 | « prépare les ajustements de mes séances » | [01_contexte](etapes/01_contexte/CONTEXT.md) | la vérification de chaque étape |
 | « où en est-on ? » | [CONTEXT.md](CONTEXT.md), section « Lire l'état du cycle » | dire ce qui existe sur le disque |
 | allures, niveau ou objectif du coureur | `coach-ia/coureur.md` | répondre |
-| intérêt d'un type de séance (fartlek, seuil, sortie longue…) | `public/seances.js` | répondre |
+| intérêt d'un type de séance (fartlek, seuil, sortie longue…) | `public/seances.js` pour l'allure et le déroulé | répondre |
+| ce que la recherche dit d'un type de séance (preuves, dose, prérequis) | [_shared/seances/_index.md](_shared/seances/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
+| une grande méthode, la répartition de l'intensité, la périodisation | [_shared/methodes/_index.md](_shared/methodes/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
+| ajouter ou modifier une fiche | le `CONTEXT.md` du rayon : [séances](_shared/seances/CONTEXT.md) ou [méthodes](_shared/methodes/CONTEXT.md) | `node _tools/fiches.js` répond `pass` |
 | fiche coureur absente, ou information durable qui change | [questionnaire](setup/questionnaire.md) | réponses écrites dans `coach-ia/coureur.md` |
 | question sur l'application ou la montre | [LISEZMOI.md](LISEZMOI.md) | répondre |
 | modifier l'application | le code ; les garde-fous sont dans `coach.js` | `npm test` vert après toute modification de `coach.js` |
