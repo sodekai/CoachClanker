@@ -266,28 +266,32 @@ function renderPlanned() {
     : `<p class="empty">Aucune séance prévue.</p>`;
 }
 
-const TEMPLATES = {
-  footing: {
-    name: "Footing facile",
-    desc: "Footing en aisance respiratoire (tu peux parler)\n- 40m 75-82% Pace",
-  },
-  seuil: {
-    name: "Seuil 3 x 8 min",
-    desc: "Échauffement\n- 20m 75-82% Pace\n\n3x\n- 8m 97-103% Pace\n- 2m 70-78% Pace\n\nRetour au calme\n- 10m 75-82% Pace",
-  },
-  vma: {
-    name: "VMA 10 x 400 m",
-    desc: "Échauffement\n- 20m 75-82% Pace\n\n10x\n- 400mtr 115-120% Pace\n- 1m30s 60-70% Pace\n\nRetour au calme\n- 10m 75-82% Pace",
-  },
-  longue: {
-    name: "Sortie longue",
-    desc: "Sortie longue en endurance, régulière\n- 70m 75-82% Pace",
-  },
-  test: {
-    name: "Test VMA - demi-Cooper 6 min",
-    desc: "Test VMA demi-Cooper : la plus grande distance possible en 6 min, à allure régulière. Idéalement sur piste. VMA (km/h) = distance en mètres / 100. Ne pas faire si douleur, maladie ou grosse fatigue.\n\nÉchauffement\n- Footing très facile 20m\n\n3x\n- Accélération progressive 20s\n- Trot 1m40s\n\n- Récupération trot 2m\n\nTest\n- TEST 6 MIN à fond régulier 6m\n\nRetour au calme\n- Footing très facile 10m",
-  },
-};
+// Modèles de séances : la bibliothèque partagée avec le coach IA (seances.js).
+const SEANCES = window.SEANCES || [];
+const SEANCE_PAR_TYPE = Object.fromEntries(SEANCES.map((s) => [s.id, s]));
+const FAMILLES = { endurance: "Endurance", specifique: "Allure marathon et progressif", seuil: "Seuil", vma: "VMA, fartlek et côtes", test: "Tests" };
+
+function renderTemplateOptions() {
+  const groupes = Object.entries(FAMILLES).map(([famille, titre]) => {
+    const liste = SEANCES.filter((s) => s.famille === famille);
+    return liste.length
+      ? `<optgroup label="${esc(titre)}">${liste.map((s) => `<option value="${esc(s.id)}">${esc(s.nom)}</option>`).join("")}</optgroup>`
+      : "";
+  });
+  $("#wk-tpl").innerHTML = `<option value="">Choisir un type de séance…</option>${groupes.join("")}`;
+}
+
+// Sans allure seuil réglée, le modèle sans cible d'allure : sinon la montre afficherait « pas de cible ».
+function applyTemplate(id) {
+  const s = SEANCE_PAR_TYPE[id];
+  $("#wk-tpl-info").hidden = !s;
+  if (!s) return;
+  $("#wk-name").value = s.modele.nom;
+  $("#wk-desc").value = thresholdPace() ? s.modele.pace : s.modele.texte;
+  $("#wk-tpl-info").innerHTML = `<b>À quoi ça sert :</b> ${esc(s.but)}<br><b>Quand :</b> ${esc(s.quand)}<br><b>Allure :</b> ${esc(s.allure)}`
+    + (thresholdPace() ? "" : `<br><span class="muted">Version sans cible d'allure : règle ton allure seuil (onglet Réglages) pour avoir les cibles sur la montre.</span>`);
+  checkPaceWarning();
+}
 
 function thresholdPace() {
   return state.settings && state.settings.threshold_pace ? Number(state.settings.threshold_pace) : null;
@@ -305,6 +309,7 @@ function resetWorkoutForm() {
   $("#wk-form-title").textContent = "Nouvelle séance";
   $("#wk-submit").textContent = "Créer et envoyer";
   $("#wk-cancel").hidden = true;
+  $("#wk-tpl-info").hidden = true;
   checkPaceWarning();
 }
 
@@ -590,8 +595,9 @@ function coachChange(c) {
   const coche = actif && c.ok && !c.applique;
   const avant = c.avant && (c.action === "modifier")
     ? `<div class="meta">Avant : ${esc(fmtDay(c.avant.date))} · ${esc(c.avant.nom)} (~${String(c.avant.km).replace(".", ",")} km)</div>` : "";
+  const type = SEANCE_PAR_TYPE[c.type];
   const desc = c.action === "modifier" || c.action === "ajouter"
-    ? `<details><summary>Déroulé</summary><pre class="coach-desc">${esc(c.description)}</pre></details>` : "";
+    ? `<details><summary>Déroulé${type ? " et intérêt de la séance" : ""}</summary>${type ? `<p class="meta">À quoi ça sert : ${esc(type.but)}</p>` : ""}<pre class="coach-desc">${esc(c.description)}</pre></details>` : "";
   const blocages = c.blocages && c.blocages.length
     ? `<div class="coach-block">⛔ Bloqué par un garde-fou : ${c.blocages.map(esc).join(" ")}</div>` : "";
   return `<label class="item coach-item ${c.ok ? "" : "blocked"} ${actif ? "" : "keep"}">
@@ -599,7 +605,8 @@ function coachChange(c) {
     <div class="grow">
       <div class="when">${esc(fmtDay(c.date))}</div>
       <div class="title"><span class="badge act-${esc(c.action)}">${ACTION_LABEL[c.action] || esc(c.action)}</span> ${esc(c.nom)}
-        ${c.action !== "supprimer" ? `<span class="meta"> · ~${String(c.km).replace(".", ",")} km${c.intensite === "dure" ? " · intense" : ""}</span>` : ""}
+        ${type ? `<span class="badge type">${esc(type.nom)}</span>` : ""}
+        ${c.action !== "supprimer" ? `<span class="meta"> · ~${String(c.km).replace(".", ",")} km${c.intensite === "dure" ? " · intense" : c.intensite === "moderee" ? " · soutenue" : ""}</span>` : ""}
         ${c.applique ? `<span class="badge ok">appliqué</span>` : ""}</div>
       ${avant}
       <div class="meta">${esc(c.raison)}</div>
@@ -616,7 +623,7 @@ function renderCoach() {
       <td>Sem. du ${esc(fmtSem(w.semaine))}${w.allegee ? " (allégée)" : ""}</td>
       <td>${String(w.km_avant).replace(".", ",")} → <b>${String(w.km_apres).replace(".", ",")} km</b></td>
       <td>plafond ${String(w.plafond_km).replace(".", ",")} km</td>
-      <td>${w.sorties} sortie${w.sorties > 1 ? "s" : ""}</td></tr>`).join("");
+      <td>${w.sorties} sortie${w.sorties > 1 ? "s" : ""}${w.qualite ? ` dont ${w.qualite} intense${w.qualite > 1 ? "s" : ""} ou soutenue${w.qualite > 1 ? "s" : ""}` : ""}</td></tr>`).join("");
   const nbActions = p.changes.filter((c) => c.action !== "garder" && c.ok && !c.applique).length;
   const cout = p.usage ? `<p class="muted">Analyse : ${p.usage.entree} jetons lus, ${p.usage.sortie} écrits (≈ ${((p.usage.entree * 4 + p.usage.sortie * 20) / 1e6).toFixed(2).replace(".", ",")} $).</p>` : "";
   $("#coach-result").innerHTML = `
@@ -676,12 +683,6 @@ document.addEventListener("click", (e) => {
   if (!t) return;
   if (t.classList.contains("tab")) return showTab(t.dataset.tab);
   if (t.dataset.goto) return showTab(t.dataset.goto);
-  if (t.dataset.tpl) {
-    const tpl = TEMPLATES[t.dataset.tpl];
-    $("#wk-name").value = tpl.name;
-    $("#wk-desc").value = tpl.desc;
-    return checkPaceWarning();
-  }
   if (t.dataset.edit) return startEdit(t.dataset.edit);
   if (t.dataset.del) return deleteEvent(t.dataset.del);
   if (t.dataset.rate) return openRate(t.dataset.rate);
@@ -702,6 +703,7 @@ document.addEventListener("click", (e) => {
 
 $("#wk-form").addEventListener("submit", submitWorkout);
 $("#wk-desc").addEventListener("input", checkPaceWarning);
+$("#wk-tpl").addEventListener("change", (e) => applyTemplate(e.target.value));
 $("#feel-form").addEventListener("submit", submitFeel);
 $("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
 $("#vma-dist").addEventListener("input", renderVma);
@@ -711,6 +713,7 @@ $("#rate-dialog").addEventListener("close", () => {
 
 $("#feel-date").value = TODAY();
 $("#feel-date").max = TODAY();
+renderTemplateOptions();
 resetWorkoutForm();
 renderScales();
 loadAll();

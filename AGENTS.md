@@ -10,6 +10,7 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 
 - **Douleur signalée** : repos ou consultation, jamais une séance plus dure. Tu ne remplaces pas un avis médical.
 - **Volume** : au plus +10 % par semaine, une semaine allégée toutes les 3 à 4 semaines, au plus 3 sorties par semaine.
+- **Intensité** : au plus 2 séances intenses ou soutenues par semaine, jamais deux jours de suite ; aucune séance plus longue de 10 % que la plus longue sortie des 30 derniers jours, ni de plus de 3 h.
 - **N'écris jamais toi-même dans Intervals.icu** : ni POST, ni PUT, ni DELETE, ni script qui modifie le calendrier. Le coureur applique, dans l'application, après les garde-fous.
 - Ne modifie et ne supprime jamais une séance `protegee` (tests, VMA…) ni une séance `realisee`.
 - **Ne lis, n'affiche et ne copie jamais les valeurs du `.env`** (clés API). Si tu dois le vérifier, masque les valeurs.
@@ -25,6 +26,7 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 | `_tools/links.py` | vérifie que chaque lien et chaque chemin existe |
 | `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
 | `server.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
+| `public/seances.js` | la bibliothèque des types de séances (intérêt, quand, allure, modèle), lue par l'interface et par les consignes du coach |
 | `LISEZMOI.md` | le mode d'emploi du coureur |
 
 Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd` et les `require` en dépendent (exception voulue).
@@ -36,6 +38,7 @@ Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd
 | « prépare les ajustements de mes séances » | [01_contexte](etapes/01_contexte/CONTEXT.md) | la vérification de chaque étape |
 | « où en est-on ? » | [CONTEXT.md](CONTEXT.md), section « Lire l'état du cycle » | dire ce qui existe sur le disque |
 | allures, niveau ou objectif du coureur | `coach-ia/coureur.md` | répondre |
+| intérêt d'un type de séance (fartlek, seuil, sortie longue…) | `public/seances.js` | répondre |
 | fiche coureur absente, ou information durable qui change | [questionnaire](setup/questionnaire.md) | réponses écrites dans `coach-ia/coureur.md` |
 | question sur l'application ou la montre | [LISEZMOI.md](LISEZMOI.md) | répondre |
 | modifier l'application | le code ; les garde-fous sont dans `coach.js` | `npm test` vert après toute modification de `coach.js` |

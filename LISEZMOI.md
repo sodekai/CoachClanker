@@ -8,7 +8,7 @@ Elle lit et écrit dans ton compte Intervals.icu via son API officielle.
 | Onglet | Contenu |
 |---|---|
 | Tableau de bord | Semaine en cours (km, sorties, prévu/réalisé), forme (condition, fatigue), séances des 14 prochains jours, dernières sorties |
-| Séances | Créer une séance (modèles : footing, seuil, VMA, sortie longue, test VMA), la modifier, la supprimer. Les séances des 7 prochains jours partent sur ta Garmin. |
+| Séances | Créer une séance à partir de 15 modèles (footing, récupération, accélérations, sortie longue, progressif, allure marathon, seuil, tempo, VMA courte et longue, fartlek, côtes, test VMA), chacun avec son intérêt, quand le placer et à quelle allure ; la modifier, la supprimer. Les séances des 7 prochains jours partent sur ta Garmin. |
 | Ressenti | Fatigue, sommeil, courbatures, stress, humeur, motivation, blessure, commentaire. Note de chaque sortie (effort perçu 1-10 et sensation). |
 | Progression | Volume hebdomadaire (alerte si hausse de plus de 10 %), courbes condition/fatigue, allure moyenne comparée à l'allure marathon |
 | Coach IA | Claude prépare des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme. Tu les charges, tu coches ce que tu acceptes, puis « Appliquer ». |
@@ -44,7 +44,10 @@ Les propositions de Claude sont vérifiées par des règles écrites dans le cod
   Claude n'est pas appelé ; l'application propose le repos sur 3 jours et recommande de consulter si ça persiste.
 - **Volume** : au plus +10 % par semaine. Les distances sont recalculées par le code à partir du déroulé (on ne se fie pas aux chiffres de Claude).
 - **Semaine allégée** (80 % max) après 3 semaines sans baisse.
-- **Fatigue haute** (fatigue ≥ « Haut » ou forme très négative) : pas de séance intense.
+- **Fatigue haute** (fatigue ≥ « Haut » ou forme très négative) : seulement des séances faciles (ni intenses, ni soutenues comme l'allure marathon).
+- **Facile / difficile** : au plus 2 séances intenses ou soutenues par semaine, jamais deux jours de suite (sorties intenses déjà faites comprises).
+- **Pas de pic** : aucune séance plus longue de plus de 10 % que ta plus longue sortie des 30 derniers jours (en distance pour les étapes en km, en durée pour les étapes en minutes). Et aucune séance de plus de 3 h.
+- **Type de séance** : chaque séance proposée vient de la bibliothèque (`public/seances.js`) ; l'intensité retenue est la plus haute entre celle annoncée par Claude, celle du type et celle que le code lit dans le déroulé.
 - **3 sorties par semaine** au maximum, une seule par jour, rien dans le passé ni au-delà de 14 jours.
 - **Tests protégés** : une séance dont le nom contient « test » n'est jamais modifiée par Claude.
 - Pas de cibles d'allure tant que l'allure seuil n'est pas réglée ; jamais de mélange allure / fréquence cardiaque.
@@ -82,6 +85,8 @@ Laisse la fenêtre noire ouverte pendant l'utilisation ; ferme-la pour arrêter.
   sa fiche `CONTEXT.md` (ce qu'elle lit, ce qu'elle fait, ce qu'elle écrit, et sa vérification).
   `_tools/links.py` vérifie que les liens et les chemins de ces fiches existent.
 - `coach.js` : le coach IA (contexte envoyé à Claude, appel à l'API, garde-fous). Seule dépendance : le kit officiel `@anthropic-ai/sdk`.
+- `public/seances.js` : la bibliothèque des types de séances (à quoi chacune sert, quand la placer, à quelle allure, modèle de déroulé),
+  lue à la fois par l'onglet Séances et par les consignes du coach IA.
 - `test/` : tests des garde-fous.
 - `public/` : l'interface (HTML, CSS, JavaScript).
 - L'application ne stocke aucune donnée : tout est dans ton compte Intervals.icu. Seuls les fichiers du coach IA

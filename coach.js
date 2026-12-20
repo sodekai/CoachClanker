@@ -10,7 +10,15 @@
 const MODEL = "claude-opus-5-5";
 const HORIZON_JOURS = 14;
 const MAX_SORTIES_SEMAINE = 3; // ton rythme : 3 séances de course par semaine
+const MAX_QUALITE_SEMAINE = 2; // séances intenses ou soutenues par semaine, jamais deux jours de suite
+const PIC_SEANCE_MAX = 1.1; // une séance : au plus +10 % par rapport à la plus longue sortie des 30 derniers jours (Frandsen 2025)
+const DUREE_MAX_SEANCE_MIN = 180; // plafond de la sortie longue pour un objectif autour de 4 h (consensus)
 const ALLURE_DEFAUT = 375; // s/km (6'15) si aucune sortie récente
+
+// Bibliothèque des séances (partagée avec l'interface) : chaque type a une intensité minimale.
+const SEANCES = require("./public/seances.js");
+const SEANCE_PAR_TYPE = new Map(SEANCES.map((s) => [s.id, s]));
+const TYPES = [...SEANCES.map((s) => s.id), "repos", "autre"];
 
 // ---------- Dates (heure locale du PC) ----------
 
@@ -26,23 +34,36 @@ const fmtAllure = (s) => `${Math.floor(s / 60)}'${p2(Math.round(s % 60))}/km`;
 
 // ---------- Lecture d'une séance (texte Intervals) ----------
 
-// "dure" si une cible dépasse 95 % de l'allure seuil (ou 90 % de la FC seuil),
-// ou si le texte parle de VMA, seuil, fractionné, test, tempo...
+// Intensité lue par le code, qui l'emporte sur celle annoncée par Claude si elle est plus élevée :
+// - "dure" : une cible ≥ 95 % de l'allure seuil (≥ 90 % pour la FC), ou un mot de séance intense
+//   (VMA, seuil, fractionné, fartlek, côtes, 30/30, allure 10 km…) ;
+// - "moderee" : une cible ≥ 85 % de l'allure seuil (allure marathon), ou un mot d'allure spécifique
+//   (allure marathon, AS42, sortie progressive…) ;
+// - "facile" sinon. Les accélérations d'un footing, écrites sans cible d'allure, restent faciles.
+const MOTS_DURE = /(vma|seuil|fractionn|test|tempo|interval|c[ôo]te|cooper|fartlek|mona|pyramide|\b(?:10|15|20|30|40|45)\s*\/\s*(?:10|15|20|30)\b|allure\s*(?:5|10|semi)|\bas\s*(?:5|10|21)\b)/i;
+const MOTS_MODEREE = /(allure\s*marathon|\bas\s*42\b|sp[ée]cifique|(?:sortie|longue|footing|course)\s+progressi|fin\s+rapide|fast\s*finish)/i;
+const RANG = { repos: 0, facile: 1, moderee: 2, dure: 3 };
+const laPlusIntense = (...niveaux) => niveaux.filter((n) => n in RANG).reduce((a, b) => (RANG[b] > RANG[a] ? b : a), "facile");
+
 function intensiteDetectee(texte) {
   const t = String(texte || "");
+  let niveau = "facile";
   for (const m of t.matchAll(/(\d+)(?:\s*-\s*(\d+))?\s*%\s*(pace|lthr|hr)/gi)) {
     const haut = Number(m[2] || m[1]);
-    if (haut >= (/pace/i.test(m[3]) ? 95 : 90)) return "dure";
+    const pace = /pace/i.test(m[3]);
+    if (haut >= (pace ? 95 : 90)) return "dure";
+    if (haut >= 85) niveau = "moderee";
   }
-  if (/(vma|seuil|fractionn|test|tempo|interval|côte|cote|cooper)/i.test(t)) return "dure";
-  return "facile";
+  if (MOTS_DURE.test(t)) return "dure";
+  if (MOTS_MODEREE.test(t)) return "moderee";
+  return niveau;
 }
 
-// Distance estimée par le code. Les durées sont converties avec une allure un peu plus rapide
-// que ton allure habituelle : en cas de doute, on surestime le volume (plus prudent).
-function estimerKm(texte, allureSecKm) {
+// Lecture d'un déroulé : kilomètres écrits (km, mtr) et minutes écrites (h, m, s), répétitions comprises.
+function lireDeroule(texte) {
   const lignes = String(texte || "").split(/\r?\n/);
-  let total = 0;
+  let km = 0;
+  let minutes = 0;
   let repet = 1;
   for (const brute of lignes) {
     const l = brute.trim();
@@ -51,25 +72,44 @@ function estimerKm(texte, allureSecKm) {
     if (rep) { repet = Number(rep[1]); continue; }
     if (!l.startsWith("-")) continue;
     const s = l.replace(/\d+(?:\s*-\s*\d+)?\s*%\s*\w*/g, " "); // retire les cibles (75-82% Pace…)
-    let km = 0;
     const mtr = s.match(/(\d+(?:[.,]\d+)?)\s*mtr\b/i);
     const kms = s.match(/(\d+(?:[.,]\d+)?)\s*km\b/i);
-    if (mtr) km = Number(mtr[1].replace(",", ".")) / 1000;
-    else if (kms) km = Number(kms[1].replace(",", "."));
+    if (mtr) km += (repet * Number(mtr[1].replace(",", "."))) / 1000;
+    else if (kms) km += repet * Number(kms[1].replace(",", "."));
     else {
       let sec = 0;
       for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)\s*(h|m|s)(?![a-z])/gi)) {
         const v = Number(m[1].replace(",", "."));
         sec += m[2].toLowerCase() === "h" ? v * 3600 : m[2].toLowerCase() === "m" ? v * 60 : v;
       }
-      km = sec / allureSecKm;
+      minutes += (repet * sec) / 60;
     }
-    total += km * repet;
   }
-  return r1(total);
+  return { km, minutes };
+}
+
+// Distance estimée par le code. Les durées sont converties avec une allure un peu plus rapide
+// que ton allure habituelle : en cas de doute, on surestime le volume (plus prudent).
+function estimerKm(texte, allureSecKm) {
+  const { km, minutes } = lireDeroule(texte);
+  return r1(km + (minutes * 60) / allureSecKm);
 }
 
 // ---------- 1. Contexte ----------
+
+// Date de la course objectif, lue dans l'en-tête de la fiche coureur privée (« date_course: AAAA-MM-JJ »).
+// Absente tant que le coureur ne l'a pas donnée : le coach la déduit alors de l'objectif.
+function lireDateCourse(fichier = require("node:path").join(__dirname, "coach-ia", "coureur.md")) {
+  try {
+    const m = /^date_course:\s*(\d{4}-\d{2}-\d{2})\s*$/m.exec(require("node:fs").readFileSync(fichier, "utf8"));
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+const semainesAvant = (aujourdhui, dateCourse) =>
+  dateCourse ? Math.floor((parseDay(dateCourse) - parseDay(aujourdhui)) / (7 * 86400000)) : null;
 
 async function construireContexte(intervals) {
   const now = new Date();
@@ -127,6 +167,7 @@ async function construireContexte(intervals) {
         description: e.description || "",
         km_estimes: km,
         duree_min: Math.round(duree / 60) || null,
+        intensite: intensiteDetectee((e.name || "") + "\n" + (e.description || "")),
         realisee: realiseesIds.has(e.id),
         protegee: /test/i.test(e.name || ""), // les tests (VMA…) ne sont pas modifiables par Claude
       };
@@ -175,10 +216,20 @@ async function construireContexte(intervals) {
   const lundiCourantIso = iso(lundiCourant);
   const faitesCetteSemaine = sorties.filter((a) => semaineDe(a.start_date_local) === lundiCourantIso);
 
+  // Plus longue sortie des 30 derniers jours : repère pour allonger la sortie longue sans à-coup.
+  const il30j = iso(addDays(now, -30));
+  const du30j = sorties.filter((a) => a.start_date_local.slice(0, 10) >= il30j);
+  const plusLongueKm = r1(Math.max(0, ...du30j.map((a) => (a.distance || 0) / 1000)));
+  const plusLongueMin = Math.max(0, ...du30j.map((a) => Math.round((a.moving_time || 0) / 60)));
+
+  const dateCourse = lireDateCourse();
+
   return {
     aujourdhui: today,
     horizon_fin: iso(fin),
     objectif: "Marathon de Bordeaux, novembre 2027, en moins de 4h (allure 5'40/km). 3 séances de course par semaine + un autre sport. Accès piste et club.",
+    date_course: dateCourse,
+    semaines_avant_course: semainesAvant(today, dateCourse),
     allure_seuil: reglages && reglages.threshold_pace ? fmtAllure(1000 / reglages.threshold_pace) : null,
     fc_max: reglages ? reglages.max_hr || null : null,
     semaines_passees: semainesPassees,
@@ -210,6 +261,8 @@ async function construireContexte(intervals) {
       semaines_sans_baisse: hausses,
       semaine_allegee_due: hausses >= 3,
       allure_calcul_km: fmtAllure(allureCalcul),
+      plus_longue_sortie_30j_km: plusLongueKm,
+      plus_longue_sortie_30j_min: plusLongueMin,
     },
     _allureCalcul: allureCalcul, // interne, non envoyé à Claude
   };
@@ -228,41 +281,86 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["action", "event_id", "date", "nom", "description", "distance_km", "intensite", "raison"],
+        required: ["action", "event_id", "date", "type", "nom", "description", "distance_km", "intensite", "raison"],
         properties: {
           action: { type: "string", enum: ["garder", "modifier", "supprimer", "ajouter"] },
           event_id: { type: "integer", description: "Identifiant de la séance prévue concernée ; 0 pour ajouter." },
           date: { type: "string", description: "AAAA-MM-JJ" },
+          type: { type: "string", enum: TYPES, description: "Type de séance de la bibliothèque ; \"repos\" pour supprimer, \"autre\" si aucun ne convient." },
           nom: { type: "string" },
           description: { type: "string", description: "Déroulé au format texte Intervals.icu ; vide pour garder/supprimer." },
           distance_km: { type: "number", description: "Distance estimée de la séance après l'action ; 0 pour supprimer." },
           intensite: { type: "string", enum: ["repos", "facile", "moderee", "dure"] },
-          raison: { type: "string", description: "Pourquoi, en une phrase." },
+          raison: { type: "string", description: "Ce que la séance apporte et pourquoi maintenant, en une ou deux phrases simples." },
         },
       },
     },
   },
 };
 
-const SYSTEM = `Tu es le coach de course à pied d'un coureur amateur qui prépare un marathon. Tu ajustes ses séances des 14 prochains jours d'après ses sorties réelles, son ressenti et sa forme. Tu réponds en français et tu tutoies.
+// Consignes du coach : le seul texte que Claude reçoit, en mode API (prompt système) comme en mode conversation
+// (champ "consignes" de contexte.json). La bibliothèque des séances y est recopiée depuis seances.js.
+const LIBELLE_INTENSITE = { facile: "facile", moderee: "soutenue", dure: "intense" };
+const BIBLIOTHEQUE = SEANCES.map((s) =>
+  `- ${s.id} (${LIBELLE_INTENSITE[s.intensite]}) : ${s.nom}. But : ${s.but} Quand : ${s.quand} Allure : ${s.allure} Cible si allure seuil réglée : ${s.cible}.\n` +
+  `  Exemple sans cible, « ${s.modele.nom} » : ${JSON.stringify(s.modele.texte)}`).join("\n");
 
-Principes :
-- La progression vient de la régularité : la majorité des sorties en endurance facile, une seule séance de qualité (seuil ou VMA) par semaine à ce stade, une sortie longue progressive.
-- Allège quand les signaux de fatigue s'accumulent (fatigue, mauvais sommeil, courbatures, effort perçu élevé sur des sorties faciles, FC élevée à allure facile, forme très négative). Fais progresser quand tout passe facilement.
+const SYSTEM = `Tu es le coach de course à pied d'un coureur amateur qui prépare un marathon. Tu ajustes ses séances des 14 prochains jours d'après ses sorties réelles, son ressenti et sa forme. Tu réponds en français, tu tutoies, et tu expliques simplement à quoi sert chaque séance.
+
+Principes d'entraînement :
+- La base, c'est l'endurance facile : environ 80 % du temps de course en aisance respiratoire (le coureur peut parler en phrases), le reste en séances de qualité. Des footings courus trop vite fatiguent sans faire progresser davantage : si l'effort perçu ou la FC sont élevés sur des sorties censées être faciles, dis-lui de ralentir.
+- Une séance de qualité (soutenue ou intense) ne sert que si elle est récupérée : au moins un jour facile ou de repos entre deux. Une seule par semaine en foncier et en développement, deux au plus (${MAX_QUALITE_SEMAINE}) en phase spécifique, sortie longue avec allure marathon comprise.
+- La sortie longue est la séance clé du marathon : allonge-la par petites étapes (au plus +10 % par rapport à la plus longue sortie des 30 derniers jours), plafonne-la vers 2h45-3h, et ne place pas de séance intense la veille ni le lendemain.
+- Du général au spécifique : loin de la course, VMA, côtes et fartlek développent le moteur ; en approchant, le seuil puis l'allure marathon le rendent endurant et économe à l'allure visée.
+- Fais progresser quand tout passe facilement ; allège quand les signaux de fatigue s'accumulent (fatigue, mauvais sommeil, courbatures, effort perçu élevé sur des sorties faciles, FC élevée à allure facile, forme très négative). Une semaine allégée toutes les 3 à 4 semaines.
 - Une douleur signalée mène au repos ou à une consultation, jamais à une séance plus dure. Tu ne remplaces pas un avis médical.
-- Respecte ces limites, qui seront de toute façon vérifiées par l'application : volume d'une semaine au plus +10 % par rapport à la référence fournie ; si "semaine_allegee_due" est vrai, semaine en cours à 80 % au plus de la dernière semaine terminée ; au plus ${MAX_SORTIES_SEMAINE} sorties par semaine (sorties déjà faites comprises) ; une seule séance par jour ; pas de séance dure si "fatigue_haute" est vrai ; rien avant aujourd'hui ni après "horizon_fin".
+
+Phases de la préparation, d'après "semaines_avant_course" (si null, estime-la à partir de l'objectif et rappelle au coureur de donner la date exacte) :
+- Foncier, plus de 32 semaines : footings, sortie longue qui s'allonge doucement, accélérations ; une séance de qualité légère par semaine (fartlek, côtes, footing progressif, VMA courte) une fois 4 semaines de régularité acquises.
+- Développement, de 32 à 17 semaines : une séance de qualité par semaine, VMA (courte puis longue) d'abord, puis seuil ; sortie longue de 1h30 à 2h. Un 10 km test vers 22 semaines pour recaler les allures.
+- Spécifique, de 16 à 4 semaines : seuil et allure marathon ; sortie longue jusqu'à 2h45-3h (le pic entre 8 et 4 semaines avant), une fois sur deux ou trois avec des blocs à allure marathon ; un semi-marathon de préparation 3 à 5 semaines avant. Le footing reste facile : jamais trois séances dures dans la semaine.
+- Affûtage, les 3 dernières semaines : volume réduit chaque semaine (environ -20 %, -40 %, -60 %) en gardant les 3 sorties et un peu d'allure marathon ; dernière sortie longue environ 3 semaines avant la course.
+
+Semaine type à 3 sorties, plus l'autre sport :
+- Une séance de qualité adaptée à la phase, un footing facile (souvent avec accélérations), une sortie longue.
+- Au moins 48 h entre la séance de qualité et la sortie longue. L'autre sport, pratiqué tranquillement, compte comme une journée facile ; pratiqué intensément, comme une journée dure.
+
+Prérequis, à respecter avant de proposer une séance :
+- VMA, seuil, fartlek ou côtes : au moins 4 semaines de course régulière sans douleur ; commence par les formats les plus courts.
+- Allure marathon : sortie longue facile d'au moins 1h15 déjà courue ; blocs dans la sortie longue : au moins 1h45.
+- Pour allonger la sortie longue au-delà de 1h30 : environ 25 km par semaine, stables depuis 3 semaines ; au-delà de 2 h : 30 à 35 km par semaine. Sans ce volume, garde la durée actuelle de la sortie longue (ne la raccourcis pas pour autant) et fais d'abord monter le volume. Bloc spécifique : au moins 30 km par semaine en moyenne sur 4 semaines (sinon, prolonge le développement).
+- Après une coupure ou un retour de douleur : footings seulement, puis réintroduis la qualité progressivement.
+
+Bibliothèque de séances. Choisis le "type" dans cette liste, inspire-toi de l'exemple et adapte la durée au coureur :
+${BIBLIOTHEQUE}
+
+Allures et cibles :
+- Si "allure_seuil" est réglée : cibles en "% Pace", pourcentage de l'allure seuil. L'application fixe l'allure seuil à 85 % de la VMA, donc % Pace = % VMA ÷ 0,85. Pour l'allure marathon : % Pace = allure seuil (s/km) ÷ allure marathon visée (s/km) × 100.
+- Si "allure_seuil" est null : n'utilise AUCUNE cible "% Pace", décris l'allure en sensations (aisance respiratoire, quelques mots, effort sur 10).
+- Accélérations et côtes : jamais de cible d'allure (trop courtes pour la montre, ou faussées par la pente).
+
+Limites, vérifiées de toute façon par l'application :
+- Volume d'une semaine au plus +10 % par rapport à la référence fournie ; si "semaine_allegee_due" est vrai, semaine en cours à 80 % au plus de la dernière semaine terminée.
+- Au plus ${MAX_SORTIES_SEMAINE} sorties par semaine (sorties déjà faites comprises), une seule séance par jour, rien avant aujourd'hui ni après "horizon_fin".
+- Au plus ${MAX_QUALITE_SEMAINE} séances soutenues ou intenses par semaine, jamais deux jours de suite (sorties intenses déjà faites comprises).
+- Aucune séance de plus de ${DUREE_MAX_SEANCE_MIN / 60} h, ni plus longue de plus de 10 % que la plus longue sortie des 30 derniers jours ("plus_longue_sortie_30j_km" et "_min" : les étapes en km sont comparées à sa distance, les étapes en minutes à sa durée).
+- Si "fatigue_haute" est vrai ou si une douleur est signalée : seulement des séances faciles.
+- L'intensité retenue est la plus haute entre celle que tu annonces, celle du type et celle que l'application lit dans le texte (VMA, seuil, fractionné, fartlek, côtes, allure marathon, cibles ≥ 85 % Pace…).
 - Ne touche pas aux séances marquées "realisee" ni "protegee" (tests) : action "garder" pour elles.
 - L'application recalcule les distances à partir du déroulé avec l'allure "allure_calcul_km" : écris des déroulés réalistes.
 
 Format de réponse :
 - Un élément "ajustements" pour CHAQUE séance prévue non réalisée (action "garder" si rien ne change), plus d'éventuels ajouts.
 - "modifier" garde le même event_id et donne la nouvelle date, le nom et la description complète.
+- "type" : l'identifiant de la bibliothèque ; "repos" pour supprimer ; "autre" si rien ne convient.
+- "raison" : ce que la séance apporte au coureur et pourquoi maintenant, en une ou deux phrases simples.
+- "analyse" : où il en est (phase, volume, signaux de forme), ce que tu changes et pourquoi, et un conseil pratique.
 
 Format texte des séances Intervals.icu (description) :
-- une étape par ligne commençant par "- ", ex. "- 20m 75-82% Pace" ; durées en m (minutes) et s ; distances en km ou "mtr" (ex. "400mtr") ; "m" seul veut dire minutes ;
-- répétitions : une ligne "6x" puis les étapes répétées, puis une ligne vide ;
-- cibles : "% Pace" = pourcentage de l'allure seuil. Une seule sorte de cible par séance (allure uniquement, jamais de FC).
-- Si "allure_seuil" est null, n'utilise AUCUNE cible "% Pace" : décris l'allure en texte (ex. "- Footing en aisance respiratoire 40m").`;
+- une étape par ligne commençant par "- ", ex. "- 20m 75-82% Pace" ; durées en m (minutes) et s, ex. "1m30s" (jamais 1'30 ni 30'') ; distances en km ou "mtr" (ex. "400mtr") : "m" seul veut dire minutes, donc 200 mètres s'écrivent "200mtr" ;
+- répétitions : une ligne "6x" puis les étapes répétées, puis une ligne vide ; pas de répétitions imbriquées : pour 2 séries de 8 x 30/30, écris deux blocs "8x" séparés par une étape de récupération ;
+- les lignes sans "- " (titres, conseils) ne comptent pas dans la durée ;
+- cibles : "% Pace" = pourcentage de l'allure seuil. Une seule sorte de cible par séance (allure uniquement, jamais de FC).`;
 
 let client = null;
 function getClient() {
@@ -313,12 +411,24 @@ async function demanderAClaude(ctx) {
 
 // ---------- 3. Garde-fous ----------
 
+const estQualite = (x) => RANG[x.intensite] >= RANG.moderee; // séance intense ou soutenue
+const intensiteDe = (s) => s.intensite || intensiteDetectee(s.nom + "\n" + s.description);
+
+// Sorties déjà faites qui comptaient comme séances de qualité : repérées par leur nom (séance envoyée
+// à la montre, ex. « Test VMA ») ou par un effort perçu d'au moins 7/10.
+function qualitesFaites(ctx) {
+  return (ctx.sorties_recentes || [])
+    .filter((a) => RANG[intensiteDetectee(a.nom)] >= RANG.moderee || (a.effort_percu || 0) >= 7)
+    .map((a) => ({ date: a.date }));
+}
+
 // Contrôle d'un calendrier complet (séances restantes après changements) semaine par semaine.
 // Une règle n'est enfreinte que si le calendrier dépasse la limite ET est pire qu'avant :
 // on ne bloque jamais un allègement.
 function controlerSemaines(ctx, avant, apres) {
   const semaines = [];
   const problemes = [];
+  const faites = qualitesFaites(ctx);
   const lundis = [...new Set([semaineDe(ctx.aujourdhui), ...avant.map((s) => semaineDe(s.date)), ...apres.map((s) => semaineDe(s.date))])].sort();
   let reference = ctx.etats.reference_volume_km;
   for (const s of lundis) {
@@ -343,8 +453,27 @@ function controlerSemaines(ctx, avant, apres) {
     for (const [d, n] of Object.entries(jours(apres))) {
       if (n > 1 && n > (ja[d] || 0)) problemes.push({ semaine: s, type: "jour", date: d, message: `Deux séances le ${d}.` });
     }
-    semaines.push({ semaine: s, km_deja_faits: faitKm, km_avant: kmAvant, km_apres: kmApres, plafond_km: plafond, sorties: nbApres, allegee });
+    const qualiteFaites = faites.filter((x) => semaineDe(x.date) === s).length;
+    const qualiteAvant = qualiteFaites + dans(avant).filter(estQualite).length;
+    const qualiteApres = qualiteFaites + dans(apres).filter(estQualite).length;
+    if (qualiteApres > MAX_QUALITE_SEMAINE && qualiteApres > qualiteAvant) {
+      problemes.push({ semaine: s, type: "qualite", message: `Semaine du ${s} : ${qualiteApres} séances intenses ou soutenues, ${MAX_QUALITE_SEMAINE} au plus.` });
+    }
+    semaines.push({ semaine: s, km_deja_faits: faitKm, km_avant: kmAvant, km_apres: kmApres, plafond_km: plafond, sorties: nbApres, qualite: qualiteApres, allegee });
     if (kmApres >= 0.7 * reference) reference = kmApres; // une semaine creuse ne fait pas baisser la référence
+  }
+  // Facile / difficile : jamais deux séances intenses ou soutenues deux jours de suite (sorties faites comprises).
+  const joursQualite = (liste) => new Set([...faites.map((x) => x.date), ...liste.filter(estQualite).map((x) => x.date)]);
+  const qualiteAvant = joursQualite(avant);
+  const qualiteApres = joursQualite(apres);
+  for (const d of [...qualiteApres].sort()) {
+    const lendemain = iso(addDays(parseDay(d), 1));
+    if (qualiteApres.has(lendemain) && !(qualiteAvant.has(d) && qualiteAvant.has(lendemain))) {
+      problemes.push({
+        semaine: semaineDe(lendemain), type: "enchainement", dates: [d, lendemain],
+        message: `Séances intenses ou soutenues deux jours de suite (${d} et ${lendemain}) : garde au moins un jour facile ou de repos entre les deux.`,
+      });
+    }
   }
   return { semaines, problemes };
 }
@@ -356,11 +485,11 @@ function calendrier(ctx, changes) {
   for (const s of ctx.seances_prevues) {
     if (s.realisee) continue;
     const c = parId.get(s.event_id);
-    if (!c) out.push({ date: s.date, km: s.km_estimes });
-    else if (c.action === "modifier") out.push({ date: c.date, km: c.km, change: c });
-    else if (c.action !== "supprimer") out.push({ date: s.date, km: s.km_estimes });
+    if (!c) out.push({ date: s.date, km: s.km_estimes, intensite: intensiteDe(s) });
+    else if (c.action === "modifier") out.push({ date: c.date, km: c.km, intensite: c.intensite, change: c });
+    else if (c.action !== "supprimer") out.push({ date: s.date, km: s.km_estimes, intensite: intensiteDe(s) });
   }
-  for (const c of changes) if (c.action === "ajouter") out.push({ date: c.date, km: c.km, change: c });
+  for (const c of changes) if (c.action === "ajouter") out.push({ date: c.date, km: c.km, intensite: c.intensite, change: c });
   return out;
 }
 
@@ -378,6 +507,7 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
       action: brut.action,
       event_id: Number(brut.event_id) || 0,
       date: String(brut.date || ""),
+      type: TYPES.includes(brut.type) ? brut.type : "autre",
       nom: String(brut.nom || "").slice(0, 120),
       description: String(brut.description || "").slice(0, 8000),
       km_claude: Math.max(0, Number(brut.distance_km) || 0),
@@ -392,7 +522,7 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
       else {
         if (touchees.has(c.event_id)) bloquer(c, "Séance concernée deux fois dans la proposition.");
         touchees.add(c.event_id);
-        c.avant = { date: origine.date, nom: origine.nom, description: origine.description, km: origine.km_estimes };
+        c.avant = { date: origine.date, nom: origine.nom, description: origine.description, km: origine.km_estimes, intensite: intensiteDe(origine) };
         if (c.action !== "garder") {
           if (origine.realisee) bloquer(c, "Séance déjà réalisée : on n'y touche pas.");
           if (origine.protegee && source !== "regle_douleur") bloquer(c, "Séance de test protégée : le coach IA n'y touche pas.");
@@ -406,7 +536,7 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
     }
 
     // Distance retenue : jamais moins que ce que le code calcule
-    if (c.action === "supprimer") { c.km = 0; c.intensite = "repos"; }
+    if (c.action === "supprimer") { c.km = 0; c.intensite = "repos"; c.type = "repos"; }
     else if (c.action === "garder") c.km = origine ? origine.km_estimes : 0;
     else {
       c.km_code = estimerKm(c.description, allure);
@@ -418,10 +548,33 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
       if (!c.nom.trim()) bloquer(c, "Nom de séance manquant.");
       if (!c.description.trim()) bloquer(c, "Déroulé de séance manquant.");
       if (!(c.km_code > 0)) bloquer(c, "Déroulé sans étape lisible (lignes « - 20m … », « - 5km … », « - 400mtr … ») : distance impossible à vérifier.");
-      const dure = c.intensite === "dure" || intensiteDetectee(c.nom + "\n" + c.description) === "dure";
-      if (dure) c.intensite = "dure";
-      if (dure && ctx.etats.fatigue_haute) bloquer(c, "Fatigue haute : pas de séance dure.");
-      if (dure && ctx.etats.douleur_recente) bloquer(c, "Douleur signalée : pas de séance dure.");
+      // Intensité retenue : la plus haute entre celle annoncée, celle du type de séance et celle lue dans le texte.
+      const minimumDuType = (SEANCE_PAR_TYPE.get(c.type) || {}).intensite;
+      c.intensite = laPlusIntense(c.intensite, minimumDuType, intensiteDetectee(c.nom + "\n" + c.description));
+      const qualite = RANG[c.intensite] >= RANG.moderee;
+      if (qualite && ctx.etats.fatigue_haute) bloquer(c, "Fatigue haute : seulement des séances faciles.");
+      if (qualite && ctx.etats.douleur_recente) bloquer(c, "Douleur signalée : pas de séance intense ni soutenue.");
+      // Pic sur une séance : pas plus de 10 % au-dessus de la plus longue sortie des 30 derniers jours.
+      // Les étapes en km sont comparées à sa distance, les étapes en minutes à sa durée.
+      const plusLongueKm = ctx.etats.plus_longue_sortie_30j_km;
+      const plusLongueMin = ctx.etats.plus_longue_sortie_30j_min;
+      if (plusLongueKm > 0 && plusLongueMin > 0) {
+        const { km: kmEcrits, minutes } = lireDeroule(c.description);
+        const ratio = kmEcrits / plusLongueKm + minutes / plusLongueMin;
+        const allonge = c.action === "ajouter" || !c.avant || c.km > c.avant.km + 0.05;
+        if (ratio > PIC_SEANCE_MAX + 0.005 && allonge) {
+          bloquer(c, `Séance environ ${Math.round((ratio - 1) * 100)} % plus longue que ta plus longue sortie des 30 derniers jours (${plusLongueKm} km, ${plusLongueMin} min) : allonge de ${Math.round((PIC_SEANCE_MAX - 1) * 100)} % au plus d'un coup.`);
+        }
+      }
+      // Plafond de durée : 3 h, distances converties à l'allure habituelle du coureur.
+      // Comme pour le pic, on ne bloque jamais une séance qu'on raccourcit.
+      const dureeDe = (texte) => {
+        const d = lireDeroule(texte || "");
+        return Math.round(d.minutes + (d.km * (allure / 0.95)) / 60);
+      };
+      const dureeMin = dureeDe(c.description);
+      const plusLongueQuAvant = c.action === "ajouter" || !c.avant || dureeMin > dureeDe(c.avant.description);
+      if (dureeMin > DUREE_MAX_SEANCE_MIN && plusLongueQuAvant) bloquer(c, `Séance d'environ ${dureeMin} min : ${DUREE_MAX_SEANCE_MIN / 60} h au plus, même pour la sortie longue la plus longue.`);
       if (!ctx.allure_seuil && /%\s*pace/i.test(c.description)) bloquer(c, "Cibles d'allure en % alors que l'allure seuil n'est pas réglée : la montre n'aurait aucune cible.");
       if (/%\s*pace/i.test(c.description) && /(%\s*(lthr|hr)\b|\bbpm\b)/i.test(c.description)) bloquer(c, "Cibles d'allure et de fréquence cardiaque mélangées.");
     }
@@ -432,30 +585,37 @@ function appliquerGardeFous(ctx, proposition, { source = "claude" } = {}) {
   for (const s of ctx.seances_prevues) {
     if (s.realisee || touchees.has(s.event_id)) continue;
     changes.push({
-      action: "garder", event_id: s.event_id, date: s.date, nom: s.nom, description: s.description,
-      km: s.km_estimes, intensite: intensiteDetectee(s.nom + s.description),
+      action: "garder", event_id: s.event_id, date: s.date, type: "autre", nom: s.nom, description: s.description,
+      km: s.km_estimes, intensite: intensiteDetectee(s.nom + "\n" + s.description),
       raison: "Non mentionnée : conservée telle quelle.", ok: true, blocages: [],
       avant: { date: s.date, nom: s.nom, description: s.description, km: s.km_estimes },
     });
   }
 
   // Contrôle semaine par semaine : tant qu'une règle est enfreinte, on bloque d'abord les ajouts,
-  // puis les modifications qui allongent une séance ou la déplacent, de la plus tardive à la plus proche.
+  // puis les modifications qui allongent une séance, la déplacent ou la durcissent, de la plus tardive à la plus proche.
   const avant = calendrier(ctx, []);
   const tardiveDabord = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  const responsable = (p, actifs) => {
+    const intensiteEnCause = p.type === "qualite" || p.type === "enchainement";
+    const concerne = (c) => {
+      if (p.dates) return p.dates.includes(c.date) && estQualite(c);
+      if (semaineDe(c.date) !== p.semaine) return false;
+      if (p.type === "jour") return c.date === p.date;
+      return p.type !== "qualite" || estQualite(c);
+    };
+    const aggrave = (c) => c.km > c.avant.km || c.date !== c.avant.date || (intensiteEnCause && RANG[c.intensite] > RANG[c.avant.intensite]);
+    const ajouts = actifs.filter((c) => c.action === "ajouter" && concerne(c)).sort(tardiveDabord);
+    const modifs = actifs.filter((c) => c.action === "modifier" && concerne(c) && aggrave(c)).sort(tardiveDabord);
+    return ajouts[0] || modifs[0];
+  };
   for (let garde = 0; garde < 50; garde++) {
     const actifs = changes.filter((c) => c.ok);
     const { problemes } = controlerSemaines(ctx, avant, calendrier(ctx, actifs));
-    if (!problemes.length) break;
-    const p = problemes[0];
-    const dansSemaine = (c) => semaineDe(c.date) === p.semaine && (p.type !== "jour" || c.date === p.date);
-    const ajouts = actifs.filter((c) => c.action === "ajouter" && dansSemaine(c)).sort(tardiveDabord);
-    const modifs = actifs
-      .filter((c) => c.action === "modifier" && dansSemaine(c) && (c.km > c.avant.km || c.date !== c.avant.date))
-      .sort(tardiveDabord);
-    const cible = ajouts[0] || modifs[0];
-    if (!cible) break; // le dépassement vient du calendrier existant, pas de la proposition
-    bloquer(cible, p.message);
+    // Un dépassement qui vient du calendrier existant, et non de la proposition, ne bloque rien.
+    const trouve = problemes.map((p) => [p, responsable(p, actifs)]).find(([, cible]) => cible);
+    if (!trouve) break;
+    bloquer(trouve[1], trouve[0].message);
   }
 
   const { semaines } = controlerSemaines(ctx, avant, calendrier(ctx, changes.filter((c) => c.ok)));
@@ -476,7 +636,7 @@ function propositionDouleur(ctx) {
       "Le coach IA n'est pas appelé tant qu'une douleur est signalée dans les 3 derniers jours.",
     ajustements: ctx.seances_prevues
       .filter((s) => !s.realisee && s.date <= limite)
-      .map((s) => ({ action: "supprimer", event_id: s.event_id, date: s.date, nom: s.nom, description: "", distance_km: 0, intensite: "repos", raison: "Douleur signalée : repos." })),
+      .map((s) => ({ action: "supprimer", event_id: s.event_id, date: s.date, type: "repos", nom: s.nom, description: "", distance_km: 0, intensite: "repos", raison: "Douleur signalée : repos." })),
   };
 }
 
@@ -597,4 +757,4 @@ async function appliquer(intervals, id, indices) {
   return { resultats };
 }
 
-module.exports = { SCHEMA, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };
+module.exports = { SEANCES, lireDateCourse, semainesAvant, SCHEMA, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };

@@ -91,7 +91,7 @@ async function verifier() {
   }
   console.log("\nSemaines :");
   for (const w of r.semaines) {
-    console.log(`  ${w.semaine} : ${w.km_avant} → ${w.km_apres} km (plafond ${w.plafond_km}${w.allegee ? ", allégée" : ""}), ${w.sorties} sortie(s)`);
+    console.log(`  ${w.semaine} : ${w.km_avant} → ${w.km_apres} km (plafond ${w.plafond_km}${w.allegee ? ", allégée" : ""}), ${w.sorties} sortie(s) dont ${w.qualite} intense(s) ou soutenue(s)`);
   }
   const bloquees = r.changes.filter((c) => !c.ok);
   console.log(`\n${bloquees.length ? bloquees.length + " proposition(s) bloquée(s) : corrige le fichier ou explique pourquoi." : "Tout passe les garde-fous."}`);

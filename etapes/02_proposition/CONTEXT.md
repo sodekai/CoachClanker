@@ -11,7 +11,7 @@ Do NOT load : le fichier .env, le code de l'application (les consignes utiles so
 ## Process
 1. Si un input manque, ou si `contexte.json` n'est pas du jour, arrête-toi et dis lequel : étape 01, ou questionnaire pour la fiche coureur.
 2. Si `donnees.etats.douleur_recente` n'est pas null, propose uniquement du repos et une consultation. L'application remplace de toute façon la proposition par sa règle de repos.
-3. Écris `coach-ia/proposition.json` au format `format_reponse`, en suivant `consignes`, avec en plus le champ `"aujourdhui": "<donnees.aujourdhui>"` (absent du format, mais lu par l'application). Prends les allures dans la fiche coureur. Si la fiche indique `status: à compléter`, utilise ses valeurs par défaut et rappelle au coureur les questions restantes.
+3. Écris `coach-ia/proposition.json` au format `format_reponse`, en suivant `consignes`, avec en plus le champ `"aujourdhui": "<donnees.aujourdhui>"` (absent du format, mais lu par l'application). Prends les allures dans la fiche coureur. Choisis chaque séance dans la bibliothèque des `consignes` (champ `type`) et dis dans `raison` ce qu'elle apporte. Si la fiche indique `status: à compléter`, utilise ses valeurs par défaut et rappelle au coureur les questions restantes.
 4. Run `node --env-file=.env coach-cli.js verifier`. Le script écrit `coach-ia/check.md`.
 5. Si `check.md` commence par `fail`, corrige la proposition et reviens à l'étape 4. Après toute modification de `proposition.json`, revérifie.
 6. Quand `check.md` commence par `pass` : résume au coureur ce que tu proposes et pourquoi. Dis-lui d'ouvrir l'onglet **Coach IA**, de cliquer sur « Charger la proposition préparée », de cocher les ajustements retenus et d'appliquer.

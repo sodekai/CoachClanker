@@ -140,6 +140,123 @@ test("intensité détectée", () => {
   assert.equal(c.intensiteDetectee("Footing\n- 40m tranquille"), "facile");
 });
 
+test("intensité détectée : fartlek, 30/30, côtes = dure ; allure marathon, progressif = modérée ; accélérations = facile", () => {
+  assert.equal(c.intensiteDetectee("Fartlek Mona\n2x\n- 90s vite\n- 90s modéré"), "dure");
+  assert.equal(c.intensiteDetectee("VMA courte 30/30\n10x\n- 30s vite\n- 30s trot"), "dure");
+  assert.equal(c.intensiteDetectee("Côtes courtes\n8x\n- Montée 30s\n- Descente en trottinant 1m30s"), "dure");
+  assert.equal(c.intensiteDetectee("Allure semi 2 x 15 min"), "dure");
+  assert.equal(c.intensiteDetectee("Allure marathon 3 x 2 km\n- 2km"), "moderee");
+  assert.equal(c.intensiteDetectee("- 30m 85-87% Pace"), "moderee");
+  assert.equal(c.intensiteDetectee("Sortie longue progressive\n- 60m"), "moderee");
+  assert.equal(c.intensiteDetectee("Footing + accélérations\n- 20m footing\n\n5x\n- Accélération progressive 20s\n- Trot 1m"), "facile");
+});
+
+test("le type de séance impose une intensité minimale : une VMA annoncée « facile » est bloquée si fatigue haute", () => {
+  const cx = ctx(); cx.etats.fatigue_haute = true;
+  const ch = run(cx, [{ action: "modifier", event_id: 2, date: jour(3), type: "vma_courte", nom: "Footing", description: "- 40m footing", distance_km: 7, intensite: "facile", raison: "" }]);
+  const m = trouve(ch, (x) => x.event_id === 2);
+  assert.equal(m.intensite, "dure");
+  assert.equal(m.ok, false);
+});
+
+test("fatigue haute : une séance à allure marathon (soutenue) est aussi bloquée", () => {
+  const cx = ctx(); cx.etats.fatigue_haute = true;
+  const ch = run(cx, [{ action: "modifier", event_id: 2, date: jour(3), type: "autre", nom: "Footing et allure marathon", description: "- 15m footing\n- 20m allure marathon\n- 10m footing", distance_km: 8, intensite: "facile", raison: "" }]);
+  const m = trouve(ch, (x) => x.event_id === 2);
+  assert.equal(m.intensite, "moderee");
+  assert.equal(m.ok, false);
+});
+
+test("date de course : lue dans l'en-tête de la fiche coureur, semaines restantes calculées", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const fichier = path.join(os.tmpdir(), `coureur-test-${process.pid}.md`);
+  fs.writeFileSync(fichier, "---\nstatus: complète\ndate_course: 2027-11-14\n---\n# Fiche\n");
+  assert.equal(c.lireDateCourse(fichier), "2027-11-14");
+  fs.writeFileSync(fichier, "---\nstatus: à compléter\n---\n# Fiche\n");
+  assert.equal(c.lireDateCourse(fichier), null);
+  fs.unlinkSync(fichier);
+  assert.equal(c.lireDateCourse(path.join(os.tmpdir(), "absent-coureur.md")), null);
+  assert.equal(c.semainesAvant("2027-08-22", "2027-11-14"), 12);
+  assert.equal(c.semainesAvant("2027-11-08", "2027-11-14"), 0);
+  assert.equal(c.semainesAvant("2026-12-20", null), null);
+});
+
+const SEUIL_COURT = "- 10m footing\n\n2x\n- 8m seuil\n- 2m trot\n\n- 5m footing"; // 35 min
+const FARTLEK_COURT = "- 10m footing\n\n6x\n- 1m vite\n- 1m trot\n\n- 5m footing"; // 27 min
+
+test("facile / difficile : pas deux séances intenses deux jours de suite", () => {
+  // le test VMA (protégé, intense) est à J+1
+  const ko = run(ctx(), [{ action: "ajouter", event_id: 0, date: jour(2), type: "seuil", nom: "Seuil 2 x 8 min", description: SEUIL_COURT, distance_km: 6, intensite: "dure", raison: "" }]);
+  assert.match(trouve(ko, (x) => x.action === "ajouter").blocages.join(), /deux jours de suite/);
+  const ok = run(ctx(), [{ action: "ajouter", event_id: 0, date: jour(5), type: "seuil", nom: "Seuil 2 x 8 min", description: SEUIL_COURT, distance_km: 6, intensite: "dure", raison: "" }]);
+  assert.equal(trouve(ok, (x) => x.action === "ajouter").ok, true);
+});
+
+test("facile / difficile : une sortie intense faite hier compte aussi", () => {
+  const cx = ctx({ seances_prevues: [], sorties_recentes: [{ date: jour(-1), nom: "Fartlek du club", km: 8, effort_percu: null }] });
+  const ch = run(cx, [{ action: "ajouter", event_id: 0, date: jour(0), type: "vma_courte", nom: "VMA 30/30", description: FARTLEK_COURT, distance_km: 5, intensite: "dure", raison: "" }]);
+  assert.match(ch[0].blocages.join(), /deux jours de suite/);
+});
+
+test("au plus 2 séances intenses ou soutenues par semaine : la plus tardive est bloquée", () => {
+  const ajout = (k) => ({ action: "ajouter", event_id: 0, date: lundiProchain(k), type: "fartlek", nom: "Fartlek 6 x 1 min", description: FARTLEK_COURT, distance_km: 5, intensite: "dure", raison: "" });
+  const ch = run(ctx({ seances_prevues: [] }), [ajout(0), ajout(2), ajout(4)]);
+  assert.deepEqual(ch.map((x) => x.ok), [true, true, false]);
+  assert.match(ch[2].blocages.join(), /2 au plus/);
+});
+
+test("pic sur une séance : au plus +10 % par rapport à la plus longue sortie des 30 derniers jours", () => {
+  const cx = ctx({ seances_prevues: [] });
+  Object.assign(cx.etats, { plus_longue_sortie_30j_km: 10, plus_longue_sortie_30j_min: 60 });
+  const longue = (description) => run(cx, [{ action: "ajouter", event_id: 0, date: lundiProchain(6), type: "sortie_longue", nom: "Sortie longue", description, distance_km: 0, intensite: "facile", raison: "" }])[0];
+  assert.match(longue("- 70m footing").blocages.join(), /plus longue sortie/, "70 min après 60 min : +17 %");
+  assert.equal(longue("- 65m footing").ok, true, "65 min après 60 min : +8 %");
+  assert.match(longue("- 12km footing").blocages.join(), /plus longue sortie/, "12 km après 10 km : +20 %");
+  assert.equal(longue("- 10.5km footing").ok, true);
+});
+
+test("plafond de 3 h par séance, même sans repère de plus longue sortie", () => {
+  const ch = run(ctx({ seances_prevues: [] }), [{ action: "ajouter", event_id: 0, date: lundiProchain(6), type: "sortie_longue", nom: "Sortie longue", description: "- 3h10m footing", distance_km: 30, intensite: "facile", raison: "" }]);
+  assert.match(ch[0].blocages.join(), /3 h au plus/);
+});
+
+test("plafond de 3 h : aussi pour une séance écrite en kilomètres", () => {
+  const ch = run(ctx({ seances_prevues: [] }), [{ action: "ajouter", event_id: 0, date: lundiProchain(6), type: "sortie_longue", nom: "Sortie longue", description: "- 33km footing", distance_km: 33, intensite: "facile", raison: "" }]);
+  assert.match(ch[0].blocages.join(), /3 h au plus/);
+});
+
+test("plafond de 3 h : raccourcir une séance déjà au-delà reste permis", () => {
+  const cx = ctx({ seances_prevues: [{ event_id: 2, date: jour(3), nom: "Sortie longue", description: "- 3h20m footing", km_estimes: 34, realisee: false, protegee: false }] });
+  const ch = run(cx, [{ action: "modifier", event_id: 2, date: jour(3), type: "sortie_longue", nom: "Sortie longue", description: "- 3h10m footing", distance_km: 32, intensite: "facile", raison: "" }]);
+  assert.ok(!trouve(ch, (x) => x.event_id === 2).blocages.some((b) => /3 h au plus/.test(b)));
+});
+
+test("pic sur une séance : raccourcir une séance déjà trop longue reste permis", () => {
+  const cx = ctx({ seances_prevues: [{ event_id: 2, date: jour(3), nom: "Sortie longue", description: "- 90m footing", km_estimes: 16, realisee: false, protegee: false }] });
+  Object.assign(cx.etats, { plus_longue_sortie_30j_km: 10, plus_longue_sortie_30j_min: 60 });
+  const ch = run(cx, [{ action: "modifier", event_id: 2, date: jour(3), type: "sortie_longue", nom: "Sortie longue", description: "- 80m footing", distance_km: 14, intensite: "facile", raison: "" }]);
+  assert.equal(trouve(ch, (x) => x.event_id === 2).ok, true);
+});
+
+test("bibliothèque : chaque modèle, avec et sans cible, se lit (distance plausible) et annonce l'intensité de son type", () => {
+  const ids = new Set();
+  for (const s of c.SEANCES) {
+    assert.ok(!ids.has(s.id), `identifiant en double : ${s.id}`);
+    ids.add(s.id);
+    for (const champ of ["nom", "famille", "intensite", "but", "quand", "allure"]) assert.ok(s[champ], `${s.id} : champ ${champ} manquant`);
+    assert.ok(!/%\s*pace/i.test(s.modele.texte), `${s.id} : la version texte ne doit pas avoir de cible % Pace`);
+    for (const version of ["pace", "texte"]) {
+      const km = c.estimerKm(s.modele[version], 330);
+      assert.ok(km >= 3 && km <= 35, `${s.id} (${version}) : ${km} km`);
+      // Une séance créée depuis l'interface n'a pas de type : son texte seul doit dire son intensité.
+      assert.equal(c.intensiteDetectee(s.modele.nom + "\n" + s.modele[version]), s.intensite, `${s.id} (${version})`);
+    }
+  }
+  assert.deepEqual(c.SCHEMA.properties.ajustements.items.properties.type.enum, [...ids, "repos", "autre"]);
+});
+
 // Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine
 const depart = new Date(2026, 11, 14); // un lundi
 for (let k = 0; k < 7; k++) {

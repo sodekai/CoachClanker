@@ -91,8 +91,9 @@ textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font
 .row { display: flex; gap: 12px; }
 .row .grow { flex: 1; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
-.templates { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
-.templates button { background: #f3f4f6; border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; font-size: 13px; }
+.tpl-info { background: var(--bg); border-radius: 8px; padding: 8px 12px; margin: -4px 0 10px; font-size: 13px; line-height: 1.5; }
+.tpl-info b { color: var(--ink); }
+.badge.type { background: #f5f3ff; color: #5b21b6; }
 
 .help { margin-top: 14px; font-size: 13px; }
 .help summary { cursor: pointer; color: var(--accent); }
