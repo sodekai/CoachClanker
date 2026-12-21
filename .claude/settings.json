@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Edit(./.env)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(node -e:*)",
+      "Bash(node --eval:*)",
+      "Bash(node -p:*)",
+      "Bash(node --env-file=.env -e:*)",
+      "Bash(node --env-file=.env --eval:*)",
+      "Bash(node --env-file=.env -p:*)",
+      "PowerShell(curl:*)",
+      "PowerShell(wget:*)",
+      "PowerShell(iwr:*)",
+      "PowerShell(irm:*)",
+      "PowerShell(Invoke-WebRequest:*)",
+      "PowerShell(Invoke-RestMethod:*)",
+      "PowerShell(Get-Content .env:*)",
+      "PowerShell(node -e:*)",
+      "PowerShell(node --env-file=.env -e:*)"
+    ],
+    "ask": [
+      "WebFetch"
+    ]
+  }
+}
