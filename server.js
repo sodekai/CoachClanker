@@ -8,6 +8,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const coach = require("./coach");
+const fiche = require("./fiche");
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = "127.0.0.1"; // uniquement accessible depuis ce PC
@@ -159,6 +160,18 @@ const routes = [
       if (typeof body.comments === "string") payload.comments = body.comments.slice(0, 2000);
       if (!Object.keys(payload).length) throw new Error("Rien à enregistrer");
       return intervals("PUT", `/athlete/0/wellness/${m[1]}`, payload);
+    },
+  ],
+
+  // Fiche coureur : le questionnaire, lu et écrit dans coach-ia/coureur.md (fichier local, aucun appel à Intervals)
+  ["GET", /^\/api\/fiche$/, () => ({ status: 200, data: fiche.etat() })],
+  [
+    "PUT",
+    /^\/api\/fiche$/,
+    (m, q, body) => {
+      const p = (n) => String(n).padStart(2, "0");
+      const d = new Date();
+      return { status: 200, data: fiche.enregistrer(body, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`) };
     },
   ],
 

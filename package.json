@@ -19,8 +19,5 @@
     "url": "https://github.com/sodekai/CoachClanker/issues"
   },
   "homepage": "https://github.com/sodekai/CoachClanker#readme",
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0"
-  },
   "private": true
 }

@@ -25,6 +25,7 @@
     <button class="tab" data-tab="progress">Progression</button>
     <button class="tab" data-tab="coach">Coach IA</button>
     <button class="tab" data-tab="settings">Réglages</button>
+    <button class="tab" data-tab="fiche">Ma fiche</button>
   </nav>
 
   <div id="alert-zone"></div>
@@ -33,6 +34,7 @@
   <main>
     <!-- TABLEAU DE BORD -->
     <section id="dashboard" class="panel active">
+      <div id="fiche-banner"></div>
       <div class="grid3">
         <div class="card" id="week-card"></div>
         <div class="card" id="form-card"></div>
@@ -68,7 +70,7 @@
             </label>
             <div id="wk-tpl-info" class="tpl-info" hidden></div>
             <label>Déroulé de la séance
-              <textarea id="wk-desc" rows="12" spellcheck="false" placeholder="Échauffement&#10;- 20m 70-80% Pace&#10;&#10;3x&#10;- 8m 97-103% Pace&#10;- 2m 60-70% Pace"></textarea>
+              <textarea id="wk-desc" rows="12" spellcheck="false" placeholder="Échauffement&#10;- 20m 70-80% Pace&#10;&#10;3x&#10;- 8m 97-100% Pace&#10;- 2m 60-70% Pace"></textarea>
             </label>
             <div id="wk-pace-warning" class="warn" hidden>
               ⚠️ Cette séance utilise des cibles d'allure, mais ton allure seuil n'est pas renseignée :
@@ -169,6 +171,11 @@
         </div>
       </div>
     </section>
+    <!-- MA FICHE : consultation (lecture seule) ; la saisie passe par le parcours guidé ci-dessous -->
+    <section id="fiche" class="panel">
+      <div id="fiche-vue"></div>
+    </section>
+
     <!-- COACH IA -->
     <section id="coach" class="panel">
       <div class="card">
@@ -185,12 +192,23 @@
         </ol>
         <div class="actions">
           <button type="button" class="primary" id="coach-load">Charger la proposition préparée</button>
-          <button type="button" class="ghost" id="coach-run" title="Nécessite une clé ANTHROPIC_API_KEY dans .env">Analyse automatique (API payante)</button>
+          <button type="button" class="ghost" id="coach-run" title="Lance Claude Code avec ton abonnement Claude (connexion une fois : claude auth login)">Analyse automatique (abonnement Claude)</button>
         </div>
       </div>
       <div id="coach-result"></div>
     </section>
   </main>
+
+  <!-- PARCOURS GUIDÉ : remplir la fiche, une question par écran -->
+  <div id="parcours" class="parcours" hidden role="dialog" aria-modal="true" aria-label="Remplir ma fiche coureur">
+    <header class="pc-haut">
+      <div class="pc-marque"><span class="logo">🏃</span> Ma fiche coureur</div>
+      <button type="button" class="ghost small" data-pc="fermer" aria-keyshortcuts="Escape">Enregistrer et fermer</button>
+    </header>
+    <div class="pc-progres"><span id="pc-barre"></span></div>
+    <nav class="pc-etapes" id="pc-etapes" aria-label="Étapes"></nav>
+    <div class="pc-scene" id="pc-scene"></div>
+  </div>
 
   <dialog id="rate-dialog">
     <form method="dialog" id="rate-form">

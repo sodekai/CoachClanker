@@ -6,7 +6,7 @@ Un seul rôle : écrire les ajustements des 14 prochains jours, puis les faire p
 - Working (ce cycle) : `coach-ia/contexte.json` : lis-le en entier (`donnees`, `consignes`, `format_reponse`)
 - Reference (chaque cycle) : `coach-ia/coureur.md` : allures, niveau, objectif, disponibilités
 
-Do NOT load : le fichier .env, le code de l'application (les consignes utiles sont déjà dans `contexte.json`), les cycles précédents.
+Do NOT load : le fichier .env, le code de l'application (les consignes utiles sont déjà dans `contexte.json`), les cycles précédents, les notes et rapports de recherche hors du dépôt (les fiches de `_shared/` les résument ; n'en lis une que pour justifier un choix précis).
 
 ## Process
 1. Si un input manque, ou si `contexte.json` n'est pas du jour, arrête-toi et dis lequel : étape 01, ou questionnaire pour la fiche coureur.

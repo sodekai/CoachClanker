@@ -1,7 +1,7 @@
 // Coach Marathon - coach IA
 //
 // 1. construireContexte() : rassemble tes données Intervals.icu (sorties, ressenti, forme, séances prévues)
-// 2. demanderAClaude()    : demande à Claude des ajustements pour les 14 prochains jours
+// 2. demanderAClaude()    : demande à Claude (Claude Code, `claude -p`, abonnement) des ajustements pour les 14 prochains jours
 // 3. appliquerGardeFous() : vérifie CHAQUE proposition avec des règles codées en dur.
 //                           Une proposition qui enfreint une règle est bloquée, jamais corrigée en silence.
 //                           Les distances sont recalculées par le code : on ne se fie pas aux chiffres de Claude.
@@ -227,6 +227,11 @@ async function construireContexte(intervals) {
   return {
     aujourdhui: today,
     horizon_fin: iso(fin),
+    // Les seules dates permises, avec leur jour de la semaine : Claude n'a pas à les calculer (et à se tromper d'année).
+    jours_periode: Array.from({ length: HORIZON_JOURS }, (_, i) => {
+      const d = addDays(now, i);
+      return { date: iso(d), jour: JOURS_SEMAINE[d.getDay()] };
+    }),
     objectif: "Marathon de Bordeaux, novembre 2027, en moins de 4h (allure 5'40/km). 3 séances de course par semaine + un autre sport. Accès piste et club.",
     date_course: dateCourse,
     semaines_avant_course: semainesAvant(today, dateCourse),
@@ -270,6 +275,8 @@ async function construireContexte(intervals) {
 
 // ---------- 2. Claude ----------
 
+const JOURS_SEMAINE = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -304,6 +311,17 @@ const LIBELLE_INTENSITE = { facile: "facile", moderee: "soutenue", dure: "intens
 const BIBLIOTHEQUE = SEANCES.map((s) =>
   `- ${s.id} (${LIBELLE_INTENSITE[s.intensite]}) : ${s.nom}. But : ${s.but} Quand : ${s.quand} Allure : ${s.allure} Cible si allure seuil réglée : ${s.cible}.\n` +
   `  Exemple sans cible, « ${s.modele.nom} » : ${JSON.stringify(s.modele.texte)}`).join("\n");
+
+// Le format de réponse de ce cycle : la date ne peut être qu'un des jours de la période.
+function schemaPour(ctx) {
+  const s = structuredClone(SCHEMA);
+  s.properties.ajustements.items.properties.date = {
+    type: "string",
+    enum: ctx.jours_periode.map((j) => j.date),
+    description: "Une des dates de jours_periode (AAAA-MM-JJ).",
+  };
+  return s;
+}
 
 const SYSTEM = `Tu es le coach de course à pied d'un coureur amateur qui prépare un marathon. Tu ajustes ses séances des 14 prochains jours d'après ses sorties réelles, son ressenti et sa forme. Tu réponds en français, tu tutoies, et tu expliques simplement à quoi sert chaque séance.
 
@@ -341,7 +359,7 @@ Allures et cibles :
 
 Limites, vérifiées de toute façon par l'application :
 - Volume d'une semaine au plus +10 % par rapport à la référence fournie ; si "semaine_allegee_due" est vrai, semaine en cours à 80 % au plus de la dernière semaine terminée.
-- Au plus ${MAX_SORTIES_SEMAINE} sorties par semaine (sorties déjà faites comprises), une seule séance par jour, rien avant aujourd'hui ni après "horizon_fin".
+- Au plus ${MAX_SORTIES_SEMAINE} sorties par semaine (sorties déjà faites comprises), une seule séance par jour, rien avant aujourd'hui ni après "horizon_fin". Prends chaque date telle quelle dans "jours_periode", qui donne aussi le jour de la semaine : ne la calcule pas.
 - Au plus ${MAX_QUALITE_SEMAINE} séances soutenues ou intenses par semaine, jamais deux jours de suite (sorties intenses déjà faites comprises).
 - Aucune séance de plus de ${DUREE_MAX_SEANCE_MIN / 60} h, ni plus longue de plus de 10 % que la plus longue sortie des 30 derniers jours ("plus_longue_sortie_30j_km" et "_min" : les étapes en km sont comparées à sa distance, les étapes en minutes à sa durée).
 - Si "fatigue_haute" est vrai ou si une douleur est signalée : seulement des séances faciles.
@@ -362,51 +380,77 @@ Format texte des séances Intervals.icu (description) :
 - les lignes sans "- " (titres, conseils) ne comptent pas dans la durée ;
 - cibles : "% Pace" = pourcentage de l'allure seuil. Une seule sorte de cible par séance (allure uniquement, jamais de FC).`;
 
-let client = null;
-function getClient() {
-  // Chargé seulement quand le coach IA est utilisé : le reste de l'application marche sans.
-  const Anthropic = require("@anthropic-ai/sdk");
-  // Identifiants lus dans l'environnement : ANTHROPIC_API_KEY (fichier .env).
-  if (!client) client = new Anthropic();
-  return { client, Anthropic };
+// Le coach IA passe par Claude Code (`claude -p`), avec la connexion de ton abonnement Claude :
+// pas de clé API, pas de facturation à l'analyse. Claude ne reçoit que la consigne et tes données,
+// sans aucun outil (ni commandes, ni fichiers, ni internet) : il ne peut que répondre.
+const DOSSIER_CLAUDE = require("node:path").join(require("node:os").tmpdir(), "coach-marathon-claude");
+const DELAI_CLAUDE_MS = 10 * 60 * 1000;
+
+function lancerClaude(args, entree) {
+  const { spawn } = require("node:child_process");
+  // Sans clé API dans son environnement, Claude Code utilise ta connexion à l'abonnement.
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.ANTHROPIC_BASE_URL; // sinon les demandes partiraient vers un autre serveur que celui d'Anthropic
+  delete env.CLAUDECODE; // l'application peut être lancée depuis une session Claude Code
+  return new Promise((resolve, reject) => {
+    // Lancé dans un dossier vide : aucun réglage, script automatique ou connecteur d'un projet n'est chargé.
+    const p = spawn(process.env.CLAUDE_BIN || "claude", args, { cwd: DOSSIER_CLAUDE, env, windowsHide: true });
+    let sortie = "";
+    let erreurs = "";
+    const minuteur = setTimeout(() => { p.kill(); reject(new Error("Claude n'a pas répondu en 10 minutes : réessaie plus tard.")); }, DELAI_CLAUDE_MS);
+    p.stdout.on("data", (d) => { sortie += d; });
+    p.stderr.on("data", (d) => { erreurs += d; });
+    p.on("error", (e) => {
+      clearTimeout(minuteur);
+      reject(e.code === "ENOENT"
+        ? new Error("Claude Code est introuvable : installe-le (https://code.claude.com), puis connecte-toi avec « claude auth login » (voir LISEZMOI.md).")
+        : e);
+    });
+    p.on("close", (code) => { clearTimeout(minuteur); resolve({ code, sortie, erreurs }); });
+    p.stdin.end(entree);
+  });
 }
 
 async function demanderAClaude(ctx) {
-  if (!process.env.ANTHROPIC_API_KEY || /colle-ta-cle/.test(process.env.ANTHROPIC_API_KEY)) {
-    throw new Error("Coach IA non configuré : ajoute ta clé ANTHROPIC_API_KEY dans le fichier .env, puis relance l'application (voir LISEZMOI.md).");
-  }
-  let sdk;
-  try { sdk = getClient(); } catch {
-    throw new Error("Module Claude absent : lance « npm install » dans le dossier de l'application (lancer.cmd le fait tout seul).");
-  }
-  const { client: c, Anthropic } = sdk;
+  const fs = require("node:fs");
+  const path = require("node:path");
+  fs.mkdirSync(DOSSIER_CLAUDE, { recursive: true });
+  const fichierConsigne = path.join(DOSSIER_CLAUDE, "consigne.txt");
+  fs.writeFileSync(fichierConsigne, SYSTEM); // trop longue pour la ligne de commande sous Windows
   const { _allureCalcul, ...pourClaude } = ctx;
+  const args = [
+    "-p",
+    "--model", MODEL,
+    "--effort", "high",
+    "--system-prompt-file", fichierConsigne,
+    "--output-format", "json",
+    "--json-schema", JSON.stringify(schemaPour(ctx)),
+    "--tools", "",
+    "--strict-mcp-config",
+    "--safe-mode",
+    "--permission-prompts", "none",
+    "--no-session-persistence",
+  ];
+  const r = await lancerClaude(args, "Voici mes données. Propose les ajustements.\n\n" + JSON.stringify(pourClaude));
   let res;
-  try {
-    res = await c.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default", // si Claude refuse par erreur, un autre modèle prend le relais
-      output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
-      system: SYSTEM,
-      messages: [{ role: "user", content: "Voici mes données. Propose les ajustements.\n\n" + JSON.stringify(pourClaude) }],
-    });
-  } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) throw new Error("L'API Claude refuse la clé : vérifie ANTHROPIC_API_KEY dans .env.");
-    if (e instanceof Anthropic.RateLimitError) throw new Error("Trop de demandes à l'API Claude : réessaie dans une minute.");
-    if (e instanceof Anthropic.APIError) {
-      if (/credit balance/i.test(e.message)) throw new Error("Crédit API Claude épuisé : ajoute du crédit dans la Console Claude (Billing).");
-      throw new Error(`L'API Claude a répondu une erreur (${e.status || "?"}) : ${e.message}`);
-    }
-    throw e;
+  try { res = JSON.parse(r.sortie); } catch {
+    throw new Error("Claude Code a échoué" + (r.erreurs.trim() ? " : " + r.erreurs.trim().slice(0, 300) : ` (code ${r.code}).`));
   }
-  if (res.stop_reason === "refusal") throw new Error("Claude a refusé de répondre à cette demande.");
-  if (res.stop_reason === "max_tokens") throw new Error("Réponse de Claude incomplète (trop longue).");
-  const texte = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  let json;
-  try { json = JSON.parse(texte); } catch { throw new Error("Réponse de Claude illisible."); }
-  return { proposition: json, usage: res.usage };
+  if (res.is_error) {
+    const msg = String(res.result || res.subtype || "erreur inconnue");
+    if (/authenticat|log ?in|oauth|not logged/i.test(msg)) {
+      throw new Error("Claude Code n'est pas connecté à ton abonnement : ouvre un terminal, tape « claude auth login », puis réessaie.");
+    }
+    if (/limit|quota|usage/i.test(msg)) throw new Error("Limite d'utilisation de ton abonnement Claude atteinte : réessaie plus tard. " + msg);
+    throw new Error("Claude Code a répondu une erreur : " + msg);
+  }
+  let json = res.structured_output;
+  if (!json) {
+    try { json = JSON.parse(res.result); } catch { throw new Error("Réponse de Claude illisible."); }
+  }
+  return { proposition: json };
 }
 
 // ---------- 3. Garde-fous ----------
@@ -665,21 +709,19 @@ function lirePropositionFichier() {
   return { brut, prepareeLe: date };
 }
 
-// mode "api" : appel payant à l'API Claude ; mode "fichier" : proposition préparée dans la conversation.
-async function proposer(intervals, { mode = "api", brut: fourni = null } = {}) {
+// mode "claude" : analyse par Claude Code (abonnement) ; mode "fichier" : proposition préparée dans la conversation.
+async function proposer(intervals, { mode = "claude", brut: fourni = null } = {}) {
   const ctx = await construireContexte(intervals);
-  let source = mode === "api" ? "claude" : "conversation";
+  let source = mode === "claude" ? "claude" : "conversation";
   let brut;
-  let usage = null;
   let prepareeLe = null;
   if (ctx.etats.douleur_recente) {
     // Douleur : la règle de l'application l'emporte toujours, quelle que soit la proposition.
     source = "regle_douleur";
     brut = propositionDouleur(ctx);
-  } else if (mode === "api") {
+  } else if (mode === "claude") {
     const r = await demanderAClaude(ctx);
     brut = r.proposition;
-    usage = r.usage;
   } else if (fourni) {
     brut = fourni;
   } else {
@@ -702,7 +744,6 @@ async function proposer(intervals, { mode = "api", brut: fourni = null } = {}) {
     allure_seuil: ctx.allure_seuil,
     semaines,
     changes: changes.map((c, i) => ({ index: i, ...c })),
-    usage: usage && { entree: usage.input_tokens, sortie: usage.output_tokens },
   };
 }
 
@@ -757,4 +798,4 @@ async function appliquer(intervals, id, indices) {
   return { resultats };
 }
 
-module.exports = { SEANCES, lireDateCourse, semainesAvant, SCHEMA, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };
+module.exports = { SEANCES, lireDateCourse, semainesAvant, SCHEMA, schemaPour, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, proposer, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, estimerKm, construireContexte, propositionDouleur };
