@@ -27,6 +27,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `s
 ## Prérequis et précautions
 - Une sortie longue facile d'au moins 1 h 15 déjà courue.
 - Ne jamais aller au-delà de l'allure marathon dans la fin : le but est d'accélérer relâché, pas de faire une course.
+- Attention aux pourcentages du modèle : il fixe l'allure marathon à 84-88 % de l'allure seuil. C'est juste pour une VMA d'environ 14 à 14,5 km/h et un objectif de 4 h ; si le seuil du coureur correspond juste à 4 h, son allure marathon vaut environ 93,5 % et le modèle la fait courir 20 à 40 s/km trop lentement. L'allure marathon se calcule pour chaque coureur (calcul, voir [allure marathon](allure_marathon.md)).
 
 ## Sources
 - [Fitzgerald, TrainingPeaks](https://trainingpeaks.com/blog/get-the-most-out-of-your-long-run-for-a-better-marathon) : variantes de la sortie longue.

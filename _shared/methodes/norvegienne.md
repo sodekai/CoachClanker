@@ -25,7 +25,7 @@ Le modèle des demi-fondeurs norvégiens (Bakken, Ingebrigtsen), et sa version a
 - Aucune étude sur les « singles ».
 
 ## Ce qu'on peut emprunter avec 3 sorties par semaine
-- Le seuil contrôlé : courir un peu en dessous du seuil plutôt qu'au-dessus, en fractions de 6 à 10 min (voir [seuil fractionné](../seances/seuil.md) et [tempo](../seances/tempo.md)).
+- Le seuil contrôlé : courir un peu en dessous du seuil plutôt qu'au-dessus. Les élites font des répétitions de 2 000 à 3 000 m ; pour un coureur lent, on les compte en minutes, des fractions de 6 à 15 min (déduction, voir [seuil fractionné](../seances/seuil.md) et [tempo](../seances/tempo.md)).
 - Les [côtes](../seances/cotes.md) pour la séance la plus intense.
 
 ## Ce qu'il ne faut pas emprunter

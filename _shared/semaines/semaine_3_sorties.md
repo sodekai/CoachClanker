@@ -5,7 +5,7 @@ title: Semaine type à 3 sorties
 description: Une qualité, un footing, une sortie longue, plus un autre sport ; chez les amateurs, le volume et la sortie longue comptent plus que le nombre de sorties.
 preuve: observation
 programmable: oui
-emprunts: [footing, footing_accelerations, sortie_longue, fartlek, cotes, progressif, vma_courte, vma_longue, seuil, tempo, allure_marathon, sortie_longue_allure_marathon, affutage, cross_training]
+emprunts: [course_marche, footing, footing_accelerations, sortie_longue, fartlek, cotes, progressif, vma_courte, vma_longue, seuil, tempo, allure_marathon, sortie_longue_allure_marathon, affutage, cross_training]
 tags: [semaine-type, frequence, trois-sorties, organisation, phases]
 ---
 
@@ -20,7 +20,7 @@ Le coach peut proposer cette semaine : c'est celle de ses consignes, et elle res
 - Les avis d'entraîneurs divergent : FIRST juge 3 courses suffisantes avec 2 séances d'un autre sport ([FIRST](../methodes/first.md)), les Hansons les jugent « pas optimales » ([Hansons](../methodes/hansons.md)). Leur critique tient surtout à des plans où les 3 sorties sont dures ; ici, une seule l'est avant la phase spécifique.
 
 ## Prérequis
-- Courir 30 minutes d'affilée.
+- Courir 30 minutes d'affilée ; sinon, commencer par la [course-marche](../seances/course_marche.md).
 - Avant toute séance de qualité : 4 semaines de course régulière sans douleur, en commençant par les formats les plus courts (consignes du coach).
 
 ## La semaine, phase par phase

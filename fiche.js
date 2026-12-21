@@ -14,7 +14,7 @@ const FIN = "<!-- questionnaire:fin -->";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LONGUEUR_MAX = 600;
 const JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
-const TYPES = ["nombre", "date", "date_course", "temps", "heure", "jour", "choix", "texte"];
+const TYPES = ["nombre", "date", "date_course", "temps", "heure", "jour", "jours", "choix", "texte"];
 const PRECISIONS = "Précisions";
 const REPONSE = "Réponse";
 
@@ -37,7 +37,12 @@ function lireChamp(ligne, n) {
     champ.max = Number(b[2].replace(",", "."));
   }
   if (type === "choix") champ.options = (reste[0] || "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (type === "jour") champ.options = JOURS;
+  if (type === "jour" || type === "jours") champ.options = JOURS;
+  if (type === "jours" && reste[0]) {
+    const m = reste[0].match(/^au moins (.+)$/);
+    if (!m) throw new Error(`Question ${n}, champ « ${label} » : « au moins <libellé> » attendu`);
+    champ.auMoins = m[1];
+  }
   return champ;
 }
 
@@ -57,6 +62,13 @@ function lireQuestions(md) {
     const c = ligne.match(/^\s+- (.+\|.+)$/);
     if (c && courante) { courante.champs.push(lireChamp(c[1], courante.n)); continue; }
     if (ligne.trim() && !/^\s/.test(ligne)) courante = null;
+  }
+  for (const q of questions) {
+    for (const c of q.champs) {
+      if (c.auMoins && !q.champs.some((x) => x.label === c.auMoins && x.type === "nombre")) {
+        throw new Error(`Question ${q.n}, champ « ${c.label} » : pas de champ nombre « ${c.auMoins} »`);
+      }
+    }
   }
   return questions;
 }
@@ -93,6 +105,11 @@ function valider(champ, brut, n) {
       if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) err("heure au format hh:mm attendue");
       return `${m[1].padStart(2, "0")}:${m[2]}`;
     }
+    case "jours": {
+      const choisis = (Array.isArray(brut) ? brut : v.split(",")).map((x) => String(x).trim()).filter(Boolean);
+      for (const j of choisis) if (!JOURS.includes(j)) err(`jour inconnu « ${j} »`);
+      return JOURS.filter((j) => choisis.includes(j)).join(", ");
+    }
     case "jour":
     case "choix":
       if (!champ.options.includes(v)) err(`choisir parmi : ${champ.options.join(", ")}`);
@@ -100,6 +117,26 @@ function valider(champ, brut, n) {
     default:
       return nettoyer(v);
   }
+}
+
+// Cohérence entre les champs d'une question : assez de jours cochés, et chaque jour choisi parmi eux.
+function verifierCoherence(q, champs) {
+  const iJours = q.champs.findIndex((c) => c.type === "jours");
+  if (iJours < 0 || !champs[iJours]) return;
+  const coches = champs[iJours].split(", ");
+  const cJours = q.champs[iJours];
+  if (cJours.auMoins) {
+    const k = q.champs.findIndex((c) => c.label === cJours.auMoins);
+    const voulu = Number(String(champs[k] || "").replace(",", "."));
+    if (voulu && coches.length < voulu) {
+      throw new Error(`Question ${q.n}, ${cJours.label} : coche au moins ${voulu} jours pour ${voulu} séances (${coches.length} coché${coches.length > 1 ? "s" : ""})`);
+    }
+  }
+  q.champs.forEach((c, x) => {
+    if (c.type === "jour" && champs[x] && !coches.includes(champs[x])) {
+      throw new Error(`Question ${q.n}, ${c.label} : le ${champs[x]} n'est pas coché dans ${cJours.label}`);
+    }
+  });
 }
 
 // Ce que lit le coach : la valeur, avec son unité pour un nombre.
@@ -229,6 +266,7 @@ function normaliser(questions, saisie) {
   for (const q of questions) {
     const r = brut[q.n] || {};
     const champs = q.champs.map((c, i) => valider(c, Array.isArray(r.champs) ? r.champs[i] : "", q.n));
+    verifierCoherence(q, champs);
     const texte = nettoyer(r.texte);
     if (texte || champs.some(Boolean)) reponses[q.n] = { champs, texte };
   }

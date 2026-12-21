@@ -574,13 +574,13 @@ const coach = { prop: null };
 const ACTION_LABEL = { garder: "Garder", modifier: "Modifier", supprimer: "Supprimer", ajouter: "Ajouter" };
 
 async function runCoach(mode) {
-  const btn = mode === "api" ? $("#coach-run") : $("#coach-load");
+  const btn = mode === "claude" ? $("#coach-run") : $("#coach-load");
   const label = btn.textContent;
   btn.disabled = true;
-  btn.textContent = mode === "api" ? "Analyse en cours… (jusqu'à 1 à 2 min)" : "Vérification…";
+  btn.textContent = mode === "claude" ? "Analyse en cours… (quelques minutes)" : "Vérification…";
   $("#coach-result").innerHTML = "";
   try {
-    coach.prop = await api("POST", mode === "api" ? "/api/coach/propose" : "/api/coach/charger", {});
+    coach.prop = await api("POST", mode === "claude" ? "/api/coach/propose" : "/api/coach/charger", {});
     renderCoach();
   } catch (e) {
     $("#coach-result").innerHTML = `<div class="card" style="margin-top:16px"><div class="warn">${esc(e.message)}</div></div>`;
@@ -625,7 +625,6 @@ function renderCoach() {
       <td>plafond ${String(w.plafond_km).replace(".", ",")} km</td>
       <td>${w.sorties} sortie${w.sorties > 1 ? "s" : ""}${w.qualite ? ` dont ${w.qualite} intense${w.qualite > 1 ? "s" : ""} ou soutenue${w.qualite > 1 ? "s" : ""}` : ""}</td></tr>`).join("");
   const nbActions = p.changes.filter((c) => c.action !== "garder" && c.ok && !c.applique).length;
-  const cout = p.usage ? `<p class="muted">Analyse : ${p.usage.entree} jetons lus, ${p.usage.sortie} écrits (≈ ${((p.usage.entree * 4 + p.usage.sortie * 20) / 1e6).toFixed(2).replace(".", ",")} $).</p>` : "";
   $("#coach-result").innerHTML = `
     ${p.source === "regle_douleur" ? `<div class="alert" style="margin:16px 0 0"><b>Douleur signalée : mode repos</b>Le coach IA n'a pas été appelé. Propositions générées par la règle de l'application.</div>` : ""}
     <div class="card" style="margin-top:16px">
@@ -637,7 +636,6 @@ function renderCoach() {
       ${p.etats.semaine_allegee_due ? `<div class="warn">${p.etats.semaines_sans_baisse} semaines sans baisse : cette semaine doit être allégée (80 % max).</div>` : ""}
       <table class="paces coach-weeks">${semaines}</table>
       <p class="muted">Distances estimées par l'application à partir des déroulés (allure de calcul ${esc(p.etats.allure_calcul_km)}).</p>
-      ${cout}
     </div>
     <div class="card" style="margin-top:16px">
       <h2>Propositions</h2>
@@ -711,6 +709,15 @@ function renderFicheProgress() {
 function ficheChamp(q, c, i, v) {
   const attrs = `data-q="${q.n}" data-c="${i}"`;
   let ctl;
+  if (c.type === "jours") {
+    // Cases à cocher : tous les jours où le coureur peut courir
+    const coches = String(v).split(", ");
+    return `<div class="fiche-champ fiche-jours-champ${!c.facultatif && !v ? " vide" : ""}">${esc(c.label)}
+      <div class="fiche-jours" data-q="${q.n}" data-jours="${i}">${c.options.map((o) =>
+        `<label class="fiche-jour"><input type="checkbox" value="${esc(o)}"${coches.includes(o) ? " checked" : ""}><span>${esc(o.slice(0, 3))}</span></label>`).join("")}</div>
+      <div class="fiche-jours-info" data-jours-info="${q.n}"></div>
+    </div>`;
+  }
   if (c.type === "choix" || c.type === "jour") {
     ctl = `<select ${attrs}><option value="">—</option>${c.options.map((o) =>
       `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
@@ -722,7 +729,12 @@ function ficheChamp(q, c, i, v) {
   } else if (c.type === "heure") {
     ctl = `<input type="time" ${attrs} value="${esc(v)}">`;
   } else if (c.type === "temps") {
-    ctl = `<input type="text" ${attrs} value="${esc(v)}" pattern="\\d{1,2}:\\d{2}" placeholder="h:mm, ex. 3:59" title="heures:minutes, ex. 3:59">`;
+    // Deux champs entiers, heures et minutes : impossible de saisir autre chose qu'un temps
+    const [h, m] = /^\d{1,2}:\d{2}$/.test(v) ? v.split(":") : ["", ""];
+    ctl = `<div class="fiche-temps" data-q="${q.n}" data-temps="${i}">
+      <input type="number" inputmode="numeric" min="0" max="23" step="1" data-h value="${esc(h)}" placeholder="h" aria-label="${esc(c.label)}, heures"><span>h</span>
+      <input type="number" inputmode="numeric" min="0" max="59" step="1" data-m value="${esc(m)}" placeholder="min" aria-label="${esc(c.label)}, minutes"><span>min</span>
+    </div>`;
   } else {
     ctl = `<input type="text" maxlength="200" ${attrs} value="${esc(v)}">`;
   }
@@ -755,6 +767,31 @@ function renderFiche() {
       <button type="submit" class="primary" id="fiche-submit">Enregistrer ma fiche</button>
       <span class="sub">Tu peux enregistrer à tout moment et revenir plus tard.</span>
     </div>`;
+  checkJours();
+}
+
+// Jours cochés et nombre de séances : prévenir tout de suite si ça ne colle pas (le serveur revérifie).
+function checkJours() {
+  if (!fiche) return;
+  for (const q of fiche.questions) {
+    const i = q.champs.findIndex((c) => c.type === "jours");
+    if (i < 0) continue;
+    const coches = [...document.querySelectorAll(`[data-jours][data-q="${q.n}"] input:checked`)].map((x) => x.value);
+    const k = q.champs.findIndex((c) => c.label === q.champs[i].auMoins);
+    const voulu = k >= 0 ? Number(document.querySelector(`[data-q="${q.n}"][data-c="${k}"]`)?.value || 0) : 0;
+    const msgs = [];
+    if (voulu && coches.length < voulu) msgs.push(`Coche au moins ${voulu} jours pour ${voulu} séances.`);
+    q.champs.forEach((c, x) => {
+      const sel = document.querySelector(`select[data-q="${q.n}"][data-c="${x}"]`);
+      if (c.type === "jour" && sel && sel.value && coches.length && !coches.includes(sel.value)) msgs.push(`${c.label} : le ${sel.value} n'est pas coché.`);
+    });
+    if (voulu > 3) msgs.push("Le coach programme aujourd'hui au plus 3 séances par semaine.");
+    const info = document.querySelector(`[data-jours-info="${q.n}"]`);
+    if (info) {
+      info.textContent = msgs.join(" ") || (coches.length ? `${coches.length} jour${coches.length > 1 ? "s" : ""} possible${coches.length > 1 ? "s" : ""}.` : "");
+      info.classList.toggle("warn-txt", msgs.some((m) => !m.startsWith("Le coach")));
+    }
+  }
 }
 
 async function saveFiche(ev) {
@@ -763,6 +800,15 @@ async function saveFiche(ev) {
   const reponses = {};
   const de = (n) => (reponses[n] = reponses[n] || { champs: [], texte: "" });
   document.querySelectorAll("#fiche-form [data-c]").forEach((el) => { de(el.dataset.q).champs[Number(el.dataset.c)] = el.value; });
+  document.querySelectorAll("#fiche-form [data-jours]").forEach((el) => {
+    de(el.dataset.q).champs[Number(el.dataset.jours)] = [...el.querySelectorAll("input:checked")].map((x) => x.value).join(", ");
+  });
+  // Temps : heures et minutes rassemblées en h:mm ; minutes vides = 00 ; minutes sans heures = refus du serveur
+  document.querySelectorAll("#fiche-form [data-temps]").forEach((el) => {
+    const h = el.querySelector("[data-h]").value.trim();
+    const m = el.querySelector("[data-m]").value.trim();
+    de(el.dataset.q).champs[Number(el.dataset.temps)] = h || m ? `${h}:${(m || "0").padStart(2, "0")}` : "";
+  });
   document.querySelectorAll("#fiche-form [data-texte]").forEach((el) => { de(el.dataset.q).texte = el.value; });
   btn.disabled = true;
   try {
@@ -803,7 +849,7 @@ document.addEventListener("click", (e) => {
   if (t.id === "save-threshold") return saveThreshold(t.dataset.ms);
   if (t.id === "wk-cancel") return resetWorkoutForm();
   if (t.id === "refresh") return loadAll();
-  if (t.id === "coach-run") return runCoach("api");
+  if (t.id === "coach-run") return runCoach("claude");
   if (t.id === "coach-load") return runCoach("fichier");
   if (t.id === "coach-apply") return applyCoach();
 });
@@ -813,6 +859,8 @@ $("#wk-desc").addEventListener("input", checkPaceWarning);
 $("#wk-tpl").addEventListener("change", (e) => applyTemplate(e.target.value));
 $("#feel-form").addEventListener("submit", submitFeel);
 $("#fiche-form").addEventListener("submit", saveFiche);
+$("#fiche-form").addEventListener("input", checkJours);
+$("#fiche-form").addEventListener("change", checkJours);
 $("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
 $("#vma-dist").addEventListener("input", renderVma);
 $("#rate-dialog").addEventListener("close", () => {

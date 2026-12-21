@@ -29,6 +29,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `s
 - Une sortie longue facile d'au moins 1 h 45 tolérée sans douleur, et une récupération complète en 48 h (déduction).
 - Un volume d'au moins 30 km par semaine : en dessous, le risque de blessure double avant un marathon (Rasmussen 2013).
 - Compte comme la deuxième séance soutenue de la semaine en phase spécifique : jamais trois séances dures.
+- Attention aux pourcentages du modèle : il fixe l'allure marathon à 85-88 % de l'allure seuil. C'est juste pour une VMA d'environ 14 à 14,5 km/h et un objectif de 4 h ; si le seuil du coureur correspond juste à 4 h, son allure marathon vaut environ 93,5 % et le modèle la fait courir 20 à 40 s/km trop lentement. L'allure marathon se calcule pour chaque coureur (calcul, voir [allure marathon](allure_marathon.md)).
 
 ## Sources
 - [Fitzgerald, TrainingPeaks](https://trainingpeaks.com/blog/get-the-most-out-of-your-long-run-for-a-better-marathon) : variantes de la sortie longue.

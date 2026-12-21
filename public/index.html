@@ -70,7 +70,7 @@
             </label>
             <div id="wk-tpl-info" class="tpl-info" hidden></div>
             <label>Déroulé de la séance
-              <textarea id="wk-desc" rows="12" spellcheck="false" placeholder="Échauffement&#10;- 20m 70-80% Pace&#10;&#10;3x&#10;- 8m 97-103% Pace&#10;- 2m 60-70% Pace"></textarea>
+              <textarea id="wk-desc" rows="12" spellcheck="false" placeholder="Échauffement&#10;- 20m 70-80% Pace&#10;&#10;3x&#10;- 8m 97-100% Pace&#10;- 2m 60-70% Pace"></textarea>
             </label>
             <div id="wk-pace-warning" class="warn" hidden>
               ⚠️ Cette séance utilise des cibles d'allure, mais ton allure seuil n'est pas renseignée :
@@ -201,7 +201,7 @@
         </ol>
         <div class="actions">
           <button type="button" class="primary" id="coach-load">Charger la proposition préparée</button>
-          <button type="button" class="ghost" id="coach-run" title="Nécessite une clé ANTHROPIC_API_KEY dans .env">Analyse automatique (API payante)</button>
+          <button type="button" class="ghost" id="coach-run" title="Lance Claude Code avec ton abonnement Claude (connexion une fois : claude auth login)">Analyse automatique (abonnement Claude)</button>
         </div>
       </div>
       <div id="coach-result"></div>

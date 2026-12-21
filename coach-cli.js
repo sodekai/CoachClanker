@@ -36,7 +36,7 @@ async function contexte() {
       "Données du coureur pour préparer des ajustements. Écrire la réponse dans coach-ia/proposition.json " +
       "au format 'format_reponse' (JSON Schema), en suivant 'consignes', puis lancer « coach-cli.js verifier ».",
     consignes: coach.SYSTEM,
-    format_reponse: coach.SCHEMA,
+    format_reponse: coach.schemaPour(ctx),
     donnees,
   };
   const fichier = require("node:path").join(coach.DOSSIER_IA, "contexte.json");

@@ -5,7 +5,7 @@ Un seul rôle : exporter depuis Intervals.icu, en lecture seule, ce dont l'étap
 ## Inputs
 - Working (ce cycle) : le compte Intervals.icu du coureur, lu par `coach-cli.js` (la clé est dans le fichier .env, que tu ne lis jamais)
 
-Do NOT load : le fichier .env, le code de l'application, les cycles précédents.
+Do NOT load : le fichier .env, le code de l'application, les cycles précédents, les fiches de `_shared/`, les notes et rapports de recherche hors du dépôt.
 
 ## Process
 1. Run `node --env-file=.env coach-cli.js contexte`, depuis la racine du dépôt.

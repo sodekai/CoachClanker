@@ -180,7 +180,7 @@ test("fiche coureur : champs imposés validés, texte écrit à la main gardé",
   const qTexte = qs.find((q) => !q.facultatif && !q.champs.length);
   assert.ok(qDate && qNombre && qTexte, "au moins une date de course, un nombre et une question libre");
   // Une valeur valable pour chaque champ, d'après sa description
-  const valeur = (c) => ({ nombre: String(c.min), date: "2027-01-10", date_course: "2027-11-14", temps: "3:59", heure: "08:30", texte: "oui" }[c.type] ?? c.options[0]);
+  const valeur = (c) => ({ nombre: String(c.min), date: "2027-01-10", date_course: "2027-11-14", temps: "3:59", heure: "08:30", texte: "oui", jours: "lundi, mercredi, dimanche" }[c.type] ?? (c.type === "jour" ? "dimanche" : c.options[0]));
   const toutes = Object.fromEntries(qs.map((q) => [q.n, { champs: q.champs.map(valeur), texte: q.champs.length ? "" : `réponse ${q.n}` }]));
 
   // Fiche absente : créée avec toutes les sections ; une réponse sur plusieurs lignes reste sur une ligne
@@ -197,6 +197,18 @@ test("fiche coureur : champs imposés validés, texte écrit à la main gardé",
   const k = qDate.champs.findIndex((c) => c.type === "date_course");
   const mauvaiseDate = { [qDate.n]: { champs: qDate.champs.map((c, x) => (x === k ? "14/11/2027" : "")) } };
   assert.throws(() => f.enregistrer({ reponses: mauvaiseDate }, "2026-12-22", { fiche: fichier }), /AAAA-MM-JJ/);
+
+  // Jours : assez de jours cochés pour le nombre de séances, et la sortie longue un jour coché
+  const qJours = qs.find((q) => q.champs.some((c) => c.type === "jours" && c.auMoins));
+  if (qJours) {
+    const avec = (jours, n, jour) => ({ [qJours.n]: { champs: qJours.champs.map((c) =>
+      c.type === "jours" ? jours : c.label === qJours.champs.find((x) => x.auMoins).auMoins ? n : c.type === "jour" ? jour : "") } });
+    assert.throws(() => f.enregistrer({ reponses: avec("mardi, jeudi", "3", "") }, "2026-12-22", { fiche: fichier }), /au moins 3 jours/);
+    assert.throws(() => f.enregistrer({ reponses: avec("mardi, jeudi, samedi", "3", "dimanche") }, "2026-12-22", { fiche: fichier }), /pas coché/);
+    assert.throws(() => f.enregistrer({ reponses: avec("mardi, dimanch", "", "") }, "2026-12-22", { fiche: fichier }), /jour inconnu/);
+    e = f.enregistrer({ reponses: avec(["dimanche", "mardi", "jeudi", "mardi"], "3", "dimanche") }, "2026-12-22", { fiche: fichier });
+    assert.equal(e.reponses[qJours.n].champs[qJours.champs.findIndex((c) => c.type === "jours")], "mardi, jeudi, dimanche", "jours rangés dans l'ordre de la semaine, sans doublon");
+  }
 
   // Fiche écrite à la main : le texte hors des blocs ne bouge pas, les valeurs se relisent telles quelles
   const main = "---\nstatus: à compléter\nmis_a_jour: 2026-12-01\nautre: garde\n---\n# Fiche\n\nIntro.\nReste à compléter : tout.\n\n" +
@@ -313,6 +325,20 @@ test("bibliothèque : chaque modèle, avec et sans cible, se lit (distance plaus
     }
   }
   assert.deepEqual(c.SCHEMA.properties.ajustements.items.properties.type.enum, [...ids, "repos", "autre"]);
+});
+
+test("dates : le format de réponse n'accepte que les jours de la période", () => {
+  const jours = Array.from({ length: 14 }, (_, i) => ({ date: jour(i), jour: "" }));
+  const s = c.schemaPour(ctx({ jours_periode: jours }));
+  assert.deepEqual(s.properties.ajustements.items.properties.date.enum, jours.map((j) => j.date));
+  assert.equal(c.SCHEMA.properties.ajustements.items.properties.date.enum, undefined, "le format commun n'est pas modifié");
+});
+
+test("dates : une séance datée de l'année précédente est bloquée", () => {
+  const d = plus(3);
+  d.setFullYear(d.getFullYear() - 1);
+  const ch = run(ctx({ seances_prevues: [] }), [{ action: "ajouter", event_id: 0, date: iso(d), nom: "Footing", description: "- 30m footing", distance_km: 5, intensite: "facile", raison: "" }]);
+  assert.ok(ch[0].blocages.some((b) => /hors de la période/.test(b)));
 });
 
 // Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine

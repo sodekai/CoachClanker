@@ -19,7 +19,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `a
 - Pas d'essai contrôlé sur le travail à allure marathon : son intérêt (allure familière, économie, test du ravitaillement) relève du consensus d'entraîneurs.
 - La logique de Renato Canova : allonger d'abord la durée à allure marathon avant d'aller plus vite, et partir de son niveau actuel plutôt que de son objectif (Davis 2011).
 - Chez des amateurs équipés d'un analyseur de gaz, l'intensité est passée de 81 à 74 % de la VO2max pendant le marathon, alors que la fréquence cardiaque restait stable. D'où le conseil de gérer l'allure marathon à la vitesse et aux sensations (Billat 2022).
-- Pour un objectif autour de 4 h, l'allure marathon tombe grossièrement vers 70-75 % de la VMA (déduction à partir de Billat 2022).
+- Pour un objectif autour de 4 h, l'allure marathon vaut environ 70-75 % de la VMA si celle-ci dépasse environ 14 km/h, et plutôt 80 % si le seuil du coureur correspond juste à 4 h (calcul). Les pourcentages fixes des modèles de la bibliothèque ne sont donc justes que pour une partie des coureurs : l'allure marathon se calcule pour chacun.
 
 ## Dose avec 3 sorties par semaine
 - Dans les 12 à 16 dernières semaines, une fois par semaine ou en alternance avec le seuil.

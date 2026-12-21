@@ -11,14 +11,15 @@ Sous une question, chaque ligne `- Libellé | type | …` impose un champ. L'app
 
 | Type | Suite de la ligne | Exemple |
 |---|---|---|
-| `nombre` | unité, puis bornes `min-max` | `- VMA | nombre | km/h | 8-25` |
-| `date` | rien | `- Date du test | date` |
-| `date_course` | rien ; la date va aussi dans l'en-tête (`date_course: AAAA-MM-JJ`) | `- Date de la course | date_course` |
-| `temps` | rien ; heures et minutes, `h:mm` | `- Temps visé | temps` |
-| `heure` | rien ; heure de la journée, `hh:mm` | `- Heure de départ | heure` |
-| `jour` | rien ; un jour de la semaine | `- Sortie longue | jour` |
-| `choix` | les choix, séparés par des virgules | `- Piste | choix | oui, non` |
-| `texte` | rien ; une ligne courte | `- Montre | texte` |
+| `nombre` | unité, puis bornes `min-max` | `- VMA \| nombre \| km/h \| 8-25` |
+| `date` | rien | `- Date du test \| date` |
+| `date_course` | rien ; la date va aussi dans l'en-tête (`date_course: AAAA-MM-JJ`) | `- Date de la course \| date_course` |
+| `temps` | rien ; deux champs, heures et minutes ; rangé en `h:mm` | `- Temps visé \| temps` |
+| `heure` | rien ; heure de la journée, `hh:mm` | `- Heure de départ \| heure` |
+| `jour` | rien ; un jour de la semaine ; s'il y a un champ `jours` dans la question, le jour doit en faire partie | `- Sortie longue \| jour` |
+| `jours` | rien, ou `au moins` suivi du libellé d'un champ `nombre` de la question : il faut cocher au moins autant de jours | `- Jours possibles \| jours \| au moins Séances par semaine` |
+| `choix` | les choix, séparés par des virgules | `- Piste \| choix \| oui, non` |
+| `texte` | rien ; une ligne courte | `- Montre \| texte` |
 
 Le mot `facultatif` en fin de ligne rend le champ facultatif.
 
@@ -57,10 +58,11 @@ Le mot `facultatif` en fin de ligne rend le champ facultatif.
    - FC de repos | nombre | bpm | 30-100 | facultatif
 
 ## Disponibilités
-9. Jours de course : séance de qualité, footing, sortie longue ; les jours impossibles en précisions.
-   - Séance de qualité | jour
-   - Footing | jour
+9. Combien de séances de course par semaine peux-tu faire, et quels jours ? Coche tous les jours où tu peux courir ; le coach y place les séances. Il en programme aujourd'hui au plus 3 par semaine, quel que soit ton choix.
+   - Séances par semaine | nombre | séances | 1-7
+   - Jours possibles | jours | au moins Séances par semaine
    - Sortie longue | jour
+   - Séance de qualité | jour | facultatif
 10. Le temps disponible : durée maximale d'une séance en semaine, et pour la sortie longue le week-end.
    - Séance en semaine, au plus | nombre | min | 20-240
    - Sortie longue, au plus | nombre | min | 30-240

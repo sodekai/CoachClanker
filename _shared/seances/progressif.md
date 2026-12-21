@@ -25,6 +25,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `p
 
 ## Prérequis et précautions
 - Ne jamais dépasser l'allure semi dans le dernier tiers.
+- Attention aux pourcentages du modèle : il fixe l'allure marathon à 84-88 % de l'allure seuil. C'est juste pour une VMA d'environ 14 à 14,5 km/h et un objectif de 4 h ; si le seuil du coureur correspond juste à 4 h, son allure marathon vaut environ 93,5 % et le modèle la fait courir 20 à 40 s/km trop lentement. L'allure marathon se calcule pour chaque coureur (calcul, voir [allure marathon](allure_marathon.md)). Le dernier tiers, prévu à 88-93 %, peut lui aussi tomber sous l'allure marathon d'un tel coureur.
 - Compte comme une séance soutenue pour les garde-fous (au plus 2 par semaine, jamais deux jours de suite).
 
 ## Sources

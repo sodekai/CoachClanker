@@ -15,6 +15,7 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 - Ne modifie et ne supprime jamais une séance `protegee` (tests, VMA…) ni une séance `realisee`.
 - **Ne lis, n'affiche et ne copie jamais les valeurs du `.env`** (clés API). Si tu dois le vérifier, masque les valeurs.
 - **Données personnelles et de santé** : uniquement dans `coach-ia/`, qui n'est jamais versionné. Le dépôt GitHub (sodekai/CoachClanker) est public.
+- **Notes de recherche et rapports complets** (dossiers `research_notes/` et `reports/`, gardés hors du dépôt, 30 à 67 Ko chacun) : ne les lis jamais pendant un cycle de coaching ni pour répondre au coureur ; les fiches de `_shared/` les résument, lis seulement la fiche concernée. Ouvre-les uniquement pour créer ou mettre à jour une fiche, et seulement la section utile.
 
 ## Où sont les choses
 
