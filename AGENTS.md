@@ -26,7 +26,8 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 | `_tools/` | `links.py` vérifie les liens et les chemins, `index.py` régénère les index, `fiches.js` vérifie les fiches |
 | `_shared/seances/` | une fiche libellée par type de séance : niveau de preuve, dose, prérequis, sources ; liste dans `_index.md` |
 | `_shared/methodes/` | une fiche libellée par grande méthode (Lydiard, Daniels…, polarisé, pyramidal, périodisation) : principes, preuves, ce qu'on peut emprunter ; liste dans `_index.md` |
-| `_templates/` | les modèles d'une nouvelle fiche de séance ou de méthode |
+| `_shared/semaines/` | une fiche libellée par semaine type à 3, 4 ou 5 sorties : preuves sur la fréquence, prérequis, la semaine du lundi au dimanche dans chaque phase ; liste dans `_index.md`. Seule celle à 3 sorties est programmable sous les règles actuelles |
+| `_templates/` | les modèles d'une nouvelle fiche de séance, de méthode ou de semaine |
 | `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
 | `server.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
 | `public/seances.js` | la bibliothèque des types de séances (intérêt, quand, allure, modèle), lue par l'interface et par les consignes du coach |
@@ -44,7 +45,8 @@ Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd
 | intérêt d'un type de séance (fartlek, seuil, sortie longue…) | `public/seances.js` pour l'allure et le déroulé | répondre |
 | ce que la recherche dit d'un type de séance (preuves, dose, prérequis) | [_shared/seances/_index.md](_shared/seances/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
 | une grande méthode, la répartition de l'intensité, la périodisation | [_shared/methodes/_index.md](_shared/methodes/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
-| ajouter ou modifier une fiche | le `CONTEXT.md` du rayon : [séances](_shared/seances/CONTEXT.md) ou [méthodes](_shared/methodes/CONTEXT.md) | `node _tools/fiches.js` répond `pass` |
+| organiser la semaine, ou passer à 4 ou 5 sorties | [_shared/semaines/_index.md](_shared/semaines/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve et que le coach plafonne à 3 sorties |
+| ajouter ou modifier une fiche | le `CONTEXT.md` du rayon : [séances](_shared/seances/CONTEXT.md), [méthodes](_shared/methodes/CONTEXT.md) ou [semaines](_shared/semaines/CONTEXT.md) | `node _tools/fiches.js` répond `pass` |
 | fiche coureur absente, ou information durable qui change | [questionnaire](setup/questionnaire.md) | réponses écrites dans `coach-ia/coureur.md` |
 | question sur l'application ou la montre | [LISEZMOI.md](LISEZMOI.md) | répondre |
 | modifier l'application | le code ; les garde-fous sont dans `coach.js` | `npm test` vert après toute modification de `coach.js` |
