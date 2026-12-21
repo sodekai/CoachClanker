@@ -671,16 +671,43 @@ async function applyCoach() {
 
 // ---------- Ma fiche (questionnaire) ----------
 // Les questions viennent du serveur (setup/questionnaire.md) ; les réponses vont dans coach-ia/coureur.md.
+// Deux vues : l'onglet « Ma fiche » montre les réponses (lecture seule) ; le parcours guidé, en plein écran,
+// pose une question à la fois. Le parcours enregistre à chaque étape, et envoie toujours toutes les réponses :
+// le serveur réécrit chaque section, une section absente de l'envoi serait effacée.
 
 let fiche = null;
+const parcours = { i: 0, ecran: "question", brouillon: {}, erreur: "", sens: 1, occupe: false };
+const clone = (x) => JSON.parse(JSON.stringify(x || {}));
 
 async function loadFiche() {
   try {
     fiche = await api("GET", "/api/fiche");
     renderFiche();
   } catch (e) {
-    $("#fiche-form").innerHTML = `<div class="warn">Impossible de lire la fiche : ${esc(e.message)}</div>`;
+    $("#fiche-vue").innerHTML = `<div class="warn">Impossible de lire la fiche : ${esc(e.message)}</div>`;
   }
+}
+
+const sectionsFiche = () => [...new Set(fiche.questions.map((q) => q.section))];
+const texteQ = (q) => q.texte.replace(/^Facultatif\s*:\s*/i, "");
+// La question en titre court (sa première phrase), et le reste en aide
+function decoupeQ(q) {
+  const t = texteQ(q);
+  const m = t.match(/^[^?.]*[?.]/);
+  if (!m) return { titre: t, aide: "" };
+  return { titre: m[0].replace(/\.$/, "").trim(), aide: t.slice(m[0].length).trim() };
+}
+
+function fmtValeur(c, v) {
+  if (!v) return "";
+  if (c.type === "nombre") return `${v}${c.unite ? " " + c.unite : ""}`;
+  if (c.type === "date" || c.type === "date_course") {
+    return /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDay(v, { day: "numeric", month: "long", year: "numeric" }) : v;
+  }
+  if (c.type === "temps") { const [h, m] = v.split(":"); return `${Number(h)} h ${m}`; }
+  if (c.type === "heure") return v.replace(":", " h ");
+  if (c.type === "jours") return v.split(", ").map((j) => j.slice(0, 3)).join(" · ");
+  return v;
 }
 
 function renderFicheBanner() {
@@ -690,138 +717,350 @@ function renderFicheBanner() {
   zone.innerHTML = `<div class="fiche-banner">
     <div><b>Ta fiche coureur est à compléter : ${reste} question${reste > 1 ? "s" : ""} sans réponse.</b>
     <span class="sub">Sans elles, le coach devine ta phase de préparation, ton temps disponible et ton autre sport.</span></div>
-    <button type="button" class="primary small" data-goto="fiche">Compléter ma fiche</button>
+    <button type="button" class="primary small" data-parcours="">Compléter ma fiche</button>
   </div>`;
-}
-
-function renderFicheProgress() {
-  const obligatoires = fiche.questions.filter((q) => !q.facultatif).length;
-  const reste = fiche.manquantes.length;
-  const pct = Math.round(((obligatoires - reste) / obligatoires) * 100);
-  $("#fiche-progress").innerHTML = `
-    <div class="fiche-bar"><span style="width:${pct}%"></span></div>
-    <div class="sub">${reste
-      ? `${obligatoires - reste} réponses sur ${obligatoires} · reste les questions ${fiche.manquantes.join(", ")}`
-      : "Fiche complète : le coach a tout ce qu'il lui faut."}${fiche.mis_a_jour ? ` · mise à jour le ${esc(fiche.mis_a_jour)}` : ""}</div>`;
-}
-
-// Un champ imposé : le contrôle qui ne laisse saisir que des valeurs valables (le serveur revérifie).
-function ficheChamp(q, c, i, v) {
-  const attrs = `data-q="${q.n}" data-c="${i}"`;
-  let ctl;
-  if (c.type === "jours") {
-    // Cases à cocher : tous les jours où le coureur peut courir
-    const coches = String(v).split(", ");
-    return `<div class="fiche-champ fiche-jours-champ${!c.facultatif && !v ? " vide" : ""}">${esc(c.label)}
-      <div class="fiche-jours" data-q="${q.n}" data-jours="${i}">${c.options.map((o) =>
-        `<label class="fiche-jour"><input type="checkbox" value="${esc(o)}"${coches.includes(o) ? " checked" : ""}><span>${esc(o.slice(0, 3))}</span></label>`).join("")}</div>
-      <div class="fiche-jours-info" data-jours-info="${q.n}"></div>
-    </div>`;
-  }
-  if (c.type === "choix" || c.type === "jour") {
-    ctl = `<select ${attrs}><option value="">—</option>${c.options.map((o) =>
-      `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-  } else if (c.type === "nombre") {
-    ctl = `<div class="fiche-unite"><input type="number" inputmode="decimal" step="any" min="${c.min}" max="${c.max}"
-      ${attrs} value="${esc(String(v).replace(",", "."))}" placeholder="${c.min} à ${c.max}"><span>${esc(c.unite)}</span></div>`;
-  } else if (c.type === "date" || c.type === "date_course") {
-    ctl = `<input type="date" ${attrs} value="${esc(v)}">`;
-  } else if (c.type === "heure") {
-    ctl = `<input type="time" ${attrs} value="${esc(v)}">`;
-  } else if (c.type === "temps") {
-    // Deux champs entiers, heures et minutes : impossible de saisir autre chose qu'un temps
-    const [h, m] = /^\d{1,2}:\d{2}$/.test(v) ? v.split(":") : ["", ""];
-    ctl = `<div class="fiche-temps" data-q="${q.n}" data-temps="${i}">
-      <input type="number" inputmode="numeric" min="0" max="23" step="1" data-h value="${esc(h)}" placeholder="h" aria-label="${esc(c.label)}, heures"><span>h</span>
-      <input type="number" inputmode="numeric" min="0" max="59" step="1" data-m value="${esc(m)}" placeholder="min" aria-label="${esc(c.label)}, minutes"><span>min</span>
-    </div>`;
-  } else {
-    ctl = `<input type="text" maxlength="200" ${attrs} value="${esc(v)}">`;
-  }
-  return `<label class="fiche-champ${!c.facultatif && !v ? " vide" : ""}">${esc(c.label)}${c.facultatif ? ' <span class="opt">(facultatif)</span>' : ""}${ctl}</label>`;
 }
 
 function renderFiche() {
   renderFicheBanner();
-  renderFicheProgress();
-  const sections = [...new Set(fiche.questions.map((q) => q.section))];
+  renderFicheVue();
+}
+
+// ----- Consultation : ce qui est rempli -----
+
+function renderFicheVue() {
   const manque = new Set(fiche.manquantes);
-  $("#fiche-form").innerHTML = sections.map((s) => {
+  const oblig = fiche.questions.filter((q) => !q.facultatif).length;
+  const faites = oblig - manque.size;
+  const pct = oblig ? Math.round((faites / oblig) * 100) : 100;
+  const vide = !Object.keys(fiche.reponses).length;
+  const C = 2 * Math.PI * 34;
+
+  const cta = vide
+    ? `<button type="button" class="primary" data-parcours="">Commencer ma fiche</button>`
+    : manque.size
+      ? `<button type="button" class="primary" data-parcours="">Compléter ma fiche · ${manque.size} restante${manque.size > 1 ? "s" : ""}</button>
+         <button type="button" class="ghost" data-parcours="${fiche.questions[0].n}">Tout revoir</button>`
+      : `<button type="button" class="ghost" data-parcours="${fiche.questions[0].n}">Revoir mes réponses</button>`;
+
+  const hero = `<div class="card fv-hero">
+    <div class="fv-anneau" aria-label="${pct} % de la fiche remplie">
+      <svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34" class="fond"/><circle cx="40" cy="40" r="34" class="plein"
+        stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
+      <span>${pct}<small>%</small></span>
+    </div>
+    <div class="fv-hero-txt">
+      <h2>Ma fiche coureur</h2>
+      <p class="fv-etat ${manque.size ? "" : "ok"}">${manque.size
+        ? `${faites} réponse${faites > 1 ? "s" : ""} sur ${oblig} · il en manque ${manque.size}`
+        : "Fiche complète : le coach a tout ce qu'il lui faut."}${fiche.mis_a_jour ? ` · mise à jour le ${esc(fmtDay(fiche.mis_a_jour, { day: "numeric", month: "long", year: "numeric" }))}` : ""}</p>
+      <p class="muted">Le coach relit cette fiche à chaque cycle : il ne voit dans Intervals.icu que tes 4 dernières semaines de course.
+        Elle est enregistrée dans <code>coach-ia/coureur.md</code>, sur ce PC, jamais publiée.</p>
+      <div class="actions">${cta}</div>
+    </div>
+  </div>`;
+
+  const sections = sectionsFiche().map((s, k) => {
+    const qs = fiche.questions.filter((q) => q.section === s);
+    const reste = qs.filter((q) => manque.has(q.n)).length;
     const deja = fiche.manuel[s];
-    return `<div class="card fiche-section">
-      <h2>${esc(s)}</h2>
-      ${deja ? `<details class="fiche-deja"><summary>Déjà écrit dans ta fiche</summary><pre>${esc(deja)}</pre></details>` : ""}
-      ${fiche.questions.filter((q) => q.section === s).map((q) => {
-        const r = fiche.reponses[q.n] || { champs: [], texte: "" };
-        return `<fieldset class="fiche-q${manque.has(q.n) ? " manque" : ""}">
-          <legend><span class="fiche-n">${q.n}.</span> ${esc(q.texte.replace(/^Facultatif\s*:\s*/i, ""))}
-            ${q.facultatif ? '<span class="badge">facultatif</span>' : ""}
-            ${manque.has(q.n) ? '<span class="badge watch">à compléter</span>' : ""}</legend>
-          ${q.champs.length ? `<div class="fiche-champs">${q.champs.map((c, i) => ficheChamp(q, c, i, r.champs[i] || "")).join("")}</div>` : ""}
-          <textarea rows="2" maxlength="600" data-q="${q.n}" data-texte
-            placeholder="${q.champs.length ? "Précisions (facultatif)" : "Ta réponse"}">${esc(r.texte || "")}</textarea>
-        </fieldset>`;
-      }).join("")}
+    return `<div class="card fv-section">
+      <div class="fv-section-tete">
+        <span class="fv-num">${k + 1}</span>
+        <h2>${esc(s)}</h2>
+        ${reste ? `<span class="badge watch">${reste} à compléter</span>` : `<span class="badge ok">✓ complet</span>`}
+      </div>
+      ${qs.map((q) => renderVueQuestion(q, manque.has(q.n))).join("")}
+      ${deja ? `<details class="fv-deja"><summary>Écrit à la main dans ta fiche</summary><pre>${esc(deja)}</pre></details>` : ""}
     </div>`;
-  }).join("") + `<div class="fiche-save">
-      <button type="submit" class="primary" id="fiche-submit">Enregistrer ma fiche</button>
-      <span class="sub">Tu peux enregistrer à tout moment et revenir plus tard.</span>
-    </div>`;
-  checkJours();
+  }).join("");
+
+  $("#fiche-vue").innerHTML = hero + `<div class="fv-grille">${sections}</div>`;
 }
 
-// Jours cochés et nombre de séances : prévenir tout de suite si ça ne colle pas (le serveur revérifie).
-function checkJours() {
+function renderVueQuestion(q, manque) {
+  const r = fiche.reponses[q.n] || { champs: [], texte: "" };
+  const rien = !r.texte && !r.champs.some(Boolean);
+  const vals = q.champs.map((c, i) => {
+    const v = fmtValeur(c, r.champs[i]);
+    if (!v && c.facultatif) return "";
+    return `<div class="fv-val${v ? "" : " vide"}"><dt>${esc(c.label)}</dt><dd>${v ? esc(v) : "—"}</dd></div>`;
+  }).join("");
+  return `<div class="fv-q${manque ? " manque" : ""}">
+    <div class="fv-q-tete">
+      <h3>${esc(decoupeQ(q).titre)}${q.facultatif ? ' <span class="opt">facultatif</span>' : ""}</h3>
+      <button type="button" class="lien" data-parcours="${q.n}">${rien ? "Répondre" : "Modifier"}</button>
+    </div>
+    ${vals && !rien ? `<dl class="fv-vals">${vals}</dl>` : ""}
+    ${r.texte ? `<p class="fv-texte">${esc(r.texte)}</p>` : ""}
+    ${rien ? `<p class="fv-rien">${manque ? "Pas encore de réponse." : "Rien d'indiqué."}</p>` : ""}
+  </div>`;
+}
+
+// ----- Parcours guidé : une question par écran -----
+
+function ouvrirParcours(n) {
   if (!fiche) return;
-  for (const q of fiche.questions) {
-    const i = q.champs.findIndex((c) => c.type === "jours");
-    if (i < 0) continue;
-    const coches = [...document.querySelectorAll(`[data-jours][data-q="${q.n}"] input:checked`)].map((x) => x.value);
-    const k = q.champs.findIndex((c) => c.label === q.champs[i].auMoins);
-    const voulu = k >= 0 ? Number(document.querySelector(`[data-q="${q.n}"][data-c="${k}"]`)?.value || 0) : 0;
-    const msgs = [];
-    if (voulu && coches.length < voulu) msgs.push(`Coche au moins ${voulu} jours pour ${voulu} séances.`);
-    q.champs.forEach((c, x) => {
-      const sel = document.querySelector(`select[data-q="${q.n}"][data-c="${x}"]`);
-      if (c.type === "jour" && sel && sel.value && coches.length && !coches.includes(sel.value)) msgs.push(`${c.label} : le ${sel.value} n'est pas coché.`);
-    });
-    if (voulu > 3) msgs.push("Le coach programme aujourd'hui au plus 3 séances par semaine.");
-    const info = document.querySelector(`[data-jours-info="${q.n}"]`);
-    if (info) {
-      info.textContent = msgs.join(" ") || (coches.length ? `${coches.length} jour${coches.length > 1 ? "s" : ""} possible${coches.length > 1 ? "s" : ""}.` : "");
-      info.classList.toggle("warn-txt", msgs.some((m) => !m.startsWith("Le coach")));
-    }
+  const qs = fiche.questions;
+  parcours.brouillon = clone(fiche.reponses);
+  parcours.erreur = "";
+  parcours.sens = 1;
+  let i = n ? qs.findIndex((q) => q.n === Number(n)) : qs.findIndex((q) => fiche.manquantes.includes(q.n));
+  parcours.i = i < 0 ? 0 : i;
+  parcours.ecran = !n && !Object.keys(fiche.reponses).length ? "intro" : "question";
+  $("#parcours").hidden = false;
+  document.body.classList.add("parcours-ouvert");
+  renderParcours();
+}
+
+async function fermerParcours() {
+  if (parcours.ecran === "question" && !(await enregistrerEtape())) return;
+  $("#parcours").hidden = true;
+  document.body.classList.remove("parcours-ouvert");
+  renderFiche();
+  showTab("fiche");
+  window.scrollTo(0, 0);
+}
+
+function renderParcours() {
+  const qs = fiche.questions;
+  const q = qs[parcours.i];
+  const manque = new Set(fiche.manquantes);
+  const enQuestion = parcours.ecran === "question";
+
+  $("#pc-etapes").innerHTML = sectionsFiche().map((s, k) => {
+    const qsS = qs.filter((x) => x.section === s);
+    const courant = enQuestion && q.section === s;
+    // Fini : rien d'obligatoire ne manque, et au moins une réponse (une étape toute facultative n'est pas cochée d'office)
+    const fini = qsS.every((x) => !manque.has(x.n)) && qsS.some((x) => fiche.reponses[x.n]);
+    return `<button type="button" class="pc-etape${courant ? " courant" : ""}${fini ? " fini" : ""}" data-pc-aller="${qsS[0].n}">
+      <span class="pc-pastille">${fini && !courant ? "✓" : k + 1}</span><span class="pc-nom">${esc(s)}</span></button>`;
+  }).join('<span class="pc-trait"></span>');
+
+  const avance = parcours.ecran === "intro" ? 0 : parcours.ecran === "fin" ? 1 : parcours.i / qs.length;
+  $("#pc-barre").style.width = `${Math.round(avance * 100)}%`;
+
+  const z = $("#pc-scene");
+  if (parcours.ecran === "intro") z.innerHTML = ecranIntro();
+  else if (parcours.ecran === "fin") z.innerHTML = ecranFin();
+  else z.innerHTML = ecranQuestion(q);
+  z.firstElementChild.classList.add(parcours.sens < 0 ? "entre-gauche" : "entre-droite");
+
+  if (enQuestion) {
+    majNav();
+    majIndices();
+    const premier = z.querySelector(".pc-champs input:not([type=radio]):not([type=checkbox]), textarea.pc-libre");
+    if (premier && window.matchMedia("(pointer: fine)").matches) premier.focus({ preventScroll: true });
   }
 }
 
-async function saveFiche(ev) {
-  ev.preventDefault();
-  const btn = $("#fiche-submit");
-  const reponses = {};
-  const de = (n) => (reponses[n] = reponses[n] || { champs: [], texte: "" });
-  document.querySelectorAll("#fiche-form [data-c]").forEach((el) => { de(el.dataset.q).champs[Number(el.dataset.c)] = el.value; });
-  document.querySelectorAll("#fiche-form [data-jours]").forEach((el) => {
-    de(el.dataset.q).champs[Number(el.dataset.jours)] = [...el.querySelectorAll("input:checked")].map((x) => x.value).join(", ");
-  });
-  // Temps : heures et minutes rassemblées en h:mm ; minutes vides = 00 ; minutes sans heures = refus du serveur
-  document.querySelectorAll("#fiche-form [data-temps]").forEach((el) => {
-    const h = el.querySelector("[data-h]").value.trim();
-    const m = el.querySelector("[data-m]").value.trim();
-    de(el.dataset.q).champs[Number(el.dataset.temps)] = h || m ? `${h}:${(m || "0").padStart(2, "0")}` : "";
-  });
-  document.querySelectorAll("#fiche-form [data-texte]").forEach((el) => { de(el.dataset.q).texte = el.value; });
-  btn.disabled = true;
-  try {
-    fiche = await api("PUT", "/api/fiche", { reponses });
-    renderFiche();
-    status(fiche.manquantes.length
-      ? `Fiche enregistrée. Reste ${fiche.manquantes.length} question${fiche.manquantes.length > 1 ? "s" : ""} à compléter.`
-      : "Fiche enregistrée : elle est complète.", "ok");
-  } catch (e) {
-    status("Fiche non enregistrée : " + e.message, "error");
-  } finally {
-    btn.disabled = false;
+function ecranIntro() {
+  const n = fiche.questions.length;
+  return `<div class="pc-carte pc-intro">
+    <div class="pc-embleme">🏁</div>
+    <h2 class="pc-titre">Faisons connaissance</h2>
+    <p class="pc-aide">Ton objectif, ton niveau, ton temps disponible : le coach s'appuie sur ces réponses pour placer
+      chaque séance. Il ne les devine pas, et ne te les redemandera plus.</p>
+    <ul class="pc-points">
+      <li><b>${n} questions</b>, en ${sectionsFiche().length} étapes, environ 5 minutes</li>
+      <li><b>Enregistré à chaque étape</b> : tu peux t'arrêter et reprendre plus tard</li>
+      <li><b>Privé</b> : tout reste sur ce PC, dans <code>coach-ia/coureur.md</code></li>
+    </ul>
+    <div class="pc-nav"><span></span><button type="button" class="primary grand" data-pc="commencer">Commencer →</button></div>
+  </div>`;
+}
+
+function ecranFin() {
+  const manque = fiche.questions.filter((q) => fiche.manquantes.includes(q.n));
+  return `<div class="pc-carte pc-fin">
+    <div class="pc-embleme ${manque.length ? "" : "ok"}">${manque.length ? "⏸" : "✓"}</div>
+    <h2 class="pc-titre">${!manque.length ? "Ta fiche est complète" : manque.length <= 3 ? "Presque fini" : "C&#39;est enregistré"}</h2>
+    <p class="pc-aide">${manque.length
+      ? `Tes réponses sont enregistrées. Il reste ${manque.length} question${manque.length > 1 ? "s" : ""} : le coach fera sans, en restant prudent.`
+      : "Le coach a tout ce qu'il lui faut pour préparer tes séances. Tu peux revenir la modifier à tout moment."}</p>
+    ${manque.length ? `<div class="pc-restantes">${manque.slice(0, 5).map((q) =>
+      `<button type="button" class="pc-restante" data-pc-aller="${q.n}"><span>${esc(q.section)}</span>${esc(decoupeQ(q).titre)}</button>`).join("")}${manque.length > 5 ? `<p class="muted">… et ${manque.length - 5} autres.</p>` : ""}</div>` : ""}
+    <div class="pc-nav"><span></span><button type="button" class="primary grand" data-pc="fermer">Voir ma fiche</button></div>
+  </div>`;
+}
+
+function ecranQuestion(q) {
+  const qs = fiche.questions;
+  const r = parcours.brouillon[q.n] || { champs: [], texte: "" };
+  const { titre, aide } = decoupeQ(q);
+  const libre = !q.champs.length;
+  return `<div class="pc-carte" data-pc-q="${q.n}">
+    <div class="pc-sur">${esc(q.section)} · question ${parcours.i + 1} sur ${qs.length}${q.facultatif ? ' · <span class="opt">facultative</span>' : ""}</div>
+    <h2 class="pc-titre">${esc(titre)}</h2>
+    ${aide ? `<p class="pc-aide">${esc(aide)}</p>` : ""}
+    ${libre
+      ? `<textarea class="pc-libre" rows="4" maxlength="600" data-texte placeholder="Ta réponse">${esc(r.texte || "")}</textarea>`
+      : `<div class="pc-champs">${q.champs.map((c, i) => pcChamp(c, i, r.champs[i] || "")).join("")}</div>
+         <details class="pc-precisions"${r.texte ? " open" : ""}><summary>Ajouter une précision</summary>
+           <textarea rows="2" maxlength="600" data-texte placeholder="Facultatif">${esc(r.texte || "")}</textarea></details>`}
+    <div class="pc-erreur" role="alert"${parcours.erreur ? "" : " hidden"}>${esc(parcours.erreur)}</div>
+    <div class="pc-nav">
+      <button type="button" class="ghost" data-pc="prec"${parcours.i === 0 ? " disabled" : ""}>← Précédent</button>
+      <button type="button" class="primary grand" data-pc="suiv" id="pc-suiv">Suivant →</button>
+    </div>
+  </div>`;
+}
+
+// Un champ imposé : un contrôle qui ne laisse saisir que des valeurs valables (le serveur revérifie).
+function pcChamp(c, i, v) {
+  const lab = `<div class="pc-label">${esc(c.label)}${c.facultatif ? ' <span class="opt">facultatif</span>' : ""}</div>`;
+  let ctl;
+  if (c.type === "choix" || c.type === "jour" || c.type === "jours") {
+    const plusieurs = c.type === "jours";
+    const coches = plusieurs ? String(v).split(", ") : [v];
+    const court = c.type !== "choix";
+    ctl = `<div class="pc-pastilles${court ? " jours" : ""}" data-c="${i}" data-kind="${plusieurs ? "plusieurs" : "un"}"
+        role="${plusieurs ? "group" : "radiogroup"}" aria-label="${esc(c.label)}">${c.options.map((o) =>
+      `<label class="pc-pill"><input type="${plusieurs ? "checkbox" : "radio"}" name="pc-c${i}" value="${esc(o)}"${coches.includes(o) ? " checked" : ""}>
+        <span>${esc(court ? o.slice(0, 3) : o)}</span></label>`).join("")}</div>
+      ${plusieurs || c.type === "jour" ? `<div class="pc-indice" data-indice="${i}"></div>` : ""}`;
+  } else if (c.type === "nombre") {
+    ctl = `<div class="pc-nombre"><input type="number" inputmode="decimal" step="any" min="${c.min}" max="${c.max}"
+      data-c="${i}" value="${esc(String(v).replace(",", "."))}" placeholder="${c.min} à ${c.max}"><span>${esc(c.unite)}</span></div>`;
+  } else if (c.type === "temps") {
+    const [h, m] = /^\d{1,2}:\d{2}$/.test(v) ? v.split(":") : ["", ""];
+    ctl = `<div class="pc-temps" data-c="${i}" data-kind="temps">
+      <input type="number" inputmode="numeric" min="0" max="23" step="1" data-h value="${esc(h)}" placeholder="h" aria-label="${esc(c.label)}, heures"><span>h</span>
+      <input type="number" inputmode="numeric" min="0" max="59" step="1" data-m value="${esc(m)}" placeholder="min" aria-label="${esc(c.label)}, minutes"><span>min</span>
+    </div>`;
+  } else if (c.type === "date" || c.type === "date_course") {
+    ctl = `<input type="date" data-c="${i}" value="${esc(v)}">`;
+  } else if (c.type === "heure") {
+    ctl = `<input type="time" data-c="${i}" value="${esc(v)}">`;
+  } else {
+    ctl = `<input type="text" maxlength="200" data-c="${i}" value="${esc(v)}">`;
   }
+  // Un seul contrôle : la balise label le nomme ; les pastilles et le temps sont nommés par aria-label
+  const tag = ["choix", "jour", "jours", "temps"].includes(c.type) ? "div" : "label";
+  return `<${tag} class="pc-champ${["jours", "jour", "choix"].includes(c.type) ? " large" : ""}">${lab}${ctl}</${tag}>`;
+}
+
+function lireEtape(q) {
+  const scene = $("#pc-scene");
+  const r = { champs: q.champs.map(() => ""), texte: "" };
+  q.champs.forEach((c, i) => {
+    const el = scene.querySelector(`[data-c="${i}"]`);
+    if (!el) return;
+    const k = el.dataset.kind;
+    if (k === "un") r.champs[i] = el.querySelector("input:checked")?.value || "";
+    else if (k === "plusieurs") r.champs[i] = [...el.querySelectorAll("input:checked")].map((x) => x.value).join(", ");
+    else if (k === "temps") {
+      // minutes vides = 00 ; minutes sans heures = refus du serveur
+      const h = el.querySelector("[data-h]").value.trim();
+      const m = el.querySelector("[data-m]").value.trim();
+      r.champs[i] = h || m ? `${h}:${(m || "0").padStart(2, "0")}` : "";
+    } else r.champs[i] = el.value.trim();
+  });
+  const t = scene.querySelector("[data-texte]");
+  if (t) r.texte = t.value.trim();
+  return r;
+}
+
+// « Suivant » ou « Passer pour l'instant », selon que les champs obligatoires sont remplis
+function majNav() {
+  const q = fiche.questions[parcours.i];
+  const r = lireEtape(q);
+  const complet = q.facultatif || (q.champs.length ? q.champs.every((c, i) => c.facultatif || r.champs[i]) : Boolean(r.texte));
+  const dernier = parcours.i === fiche.questions.length - 1;
+  const b = $("#pc-suiv");
+  if (!b) return;
+  b.textContent = complet ? (dernier ? "Terminer ✓" : "Suivant →") : "Passer pour l'instant →";
+  b.classList.toggle("primary", complet);
+  b.classList.toggle("ghost", !complet);
+}
+
+// Jours cochés, nombre de séances, jour de sortie longue : prévenir tout de suite si ça ne colle pas
+function majIndices() {
+  const q = fiche.questions[parcours.i];
+  const i = q.champs.findIndex((c) => c.type === "jours");
+  if (i < 0) return;
+  const r = lireEtape(q);
+  const coches = r.champs[i] ? r.champs[i].split(", ") : [];
+  const k = q.champs.findIndex((c) => c.label === q.champs[i].auMoins);
+  const voulu = k >= 0 ? Number(String(r.champs[k]).replace(",", ".")) || 0 : 0;
+  const info = $(`#pc-scene [data-indice="${i}"]`);
+  if (info) {
+    let msg = coches.length ? `${coches.length} jour${coches.length > 1 ? "s" : ""} possible${coches.length > 1 ? "s" : ""}.` : "";
+    let alerte = false;
+    if (voulu && coches.length < voulu) { msg = `Coche au moins ${voulu} jours pour ${voulu} séances.`; alerte = true; }
+    else if (voulu > 3) msg += " Le coach programme aujourd'hui au plus 3 séances par semaine.";
+    info.textContent = msg;
+    info.classList.toggle("alerte", alerte);
+  }
+  q.champs.forEach((c, x) => {
+    if (c.type !== "jour") return;
+    const el = $(`#pc-scene [data-indice="${x}"]`);
+    const pas = r.champs[x] && coches.length && !coches.includes(r.champs[x]);
+    if (el) { el.textContent = pas ? `Le ${r.champs[x]} n'est pas dans tes jours possibles.` : ""; el.classList.toggle("alerte", Boolean(pas)); }
+    // Seuls les jours possibles restent proposés, une fois des jours cochés
+    $(`#pc-scene [data-c="${x}"]`)?.querySelectorAll(".pc-pill").forEach((p) => {
+      p.classList.toggle("eteint", coches.length > 0 && !coches.includes(p.querySelector("input").value));
+    });
+  });
+}
+
+// Enregistre l'étape affichée ; false si le serveur refuse (l'erreur s'affiche, on reste sur place)
+async function enregistrerEtape() {
+  if (parcours.ecran !== "question") return true;
+  const q = fiche.questions[parcours.i];
+  const r = lireEtape(q);
+  if (r.texte || r.champs.some(Boolean)) parcours.brouillon[q.n] = r;
+  else delete parcours.brouillon[q.n];
+  parcours.occupe = true;
+  document.querySelectorAll("#pc-scene .pc-nav button").forEach((b) => (b.disabled = true));
+  try {
+    fiche = await api("PUT", "/api/fiche", { reponses: parcours.brouillon });
+    parcours.brouillon = clone(fiche.reponses);
+    parcours.erreur = "";
+    renderFicheBanner();
+    return true;
+  } catch (e) {
+    parcours.erreur = e.message;
+    const m = e.message.match(/^Question (\d+)/);
+    const j = m ? fiche.questions.findIndex((x) => x.n === Number(m[1])) : -1;
+    if (j >= 0) parcours.i = j;
+    renderParcours();
+    return false;
+  } finally {
+    parcours.occupe = false;
+  }
+}
+
+async function allerA(i, ecran = "question") {
+  if (parcours.occupe) return;
+  if (!(await enregistrerEtape())) return;
+  parcours.sens = ecran === "fin" || i > parcours.i ? 1 : -1;
+  parcours.ecran = ecran;
+  if (ecran === "question") parcours.i = Math.max(0, Math.min(i, fiche.questions.length - 1));
+  renderParcours();
+  $("#parcours").scrollTo(0, 0);
+}
+
+function actionParcours(b) {
+  const a = b.dataset.pc;
+  if (b.dataset.pcAller) return allerA(fiche.questions.findIndex((q) => q.n === Number(b.dataset.pcAller)));
+  if (a === "commencer") { parcours.ecran = "question"; parcours.sens = 1; return renderParcours(); }
+  if (a === "prec") return allerA(parcours.i - 1);
+  if (a === "suiv") return parcours.i >= fiche.questions.length - 1 ? allerA(parcours.i, "fin") : allerA(parcours.i + 1);
+  if (a === "fermer") return fermerParcours();
+}
+
+// Un clic sur un choix déjà sélectionné le désélectionne (sinon un choix facultatif ne pourrait plus être vidé)
+let pillAvant = null;
+function pillDown(e) {
+  const inp = e.target.closest(".pc-pill")?.querySelector("input[type=radio]");
+  pillAvant = inp ? { inp, coche: inp.checked } : null;
+}
+function pillClick(e) {
+  const p = e.target.closest(".pc-pill");
+  if (!p || !pillAvant || e.target.tagName !== "INPUT") return;
+  if (pillAvant.inp === e.target && pillAvant.coche) { e.target.checked = false; majNav(); majIndices(); }
+  pillAvant = null;
 }
 
 // ---------- Événements de l'interface ----------
@@ -835,6 +1074,8 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.classList.contains("tab")) return showTab(t.dataset.tab);
+  if (t.dataset.pc || t.dataset.pcAller) return actionParcours(t);
+  if (t.dataset.parcours !== undefined) return ouvrirParcours(t.dataset.parcours);
   if (t.dataset.goto) return showTab(t.dataset.goto);
   if (t.dataset.edit) return startEdit(t.dataset.edit);
   if (t.dataset.del) return deleteEvent(t.dataset.del);
@@ -858,9 +1099,19 @@ $("#wk-form").addEventListener("submit", submitWorkout);
 $("#wk-desc").addEventListener("input", checkPaceWarning);
 $("#wk-tpl").addEventListener("change", (e) => applyTemplate(e.target.value));
 $("#feel-form").addEventListener("submit", submitFeel);
-$("#fiche-form").addEventListener("submit", saveFiche);
-$("#fiche-form").addEventListener("input", checkJours);
-$("#fiche-form").addEventListener("change", checkJours);
+const pcMaj = () => { if (parcours.ecran === "question") { majNav(); majIndices(); } };
+$("#pc-scene").addEventListener("input", pcMaj);
+$("#pc-scene").addEventListener("change", pcMaj);
+$("#pc-scene").addEventListener("pointerdown", pillDown);
+$("#pc-scene").addEventListener("click", pillClick);
+$("#parcours").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); return fermerParcours(); }
+  // Entrée dans un champ (pas une zone de texte) : question suivante
+  if (e.key === "Enter" && e.target.tagName === "INPUT" && parcours.ecran === "question") {
+    e.preventDefault();
+    actionParcours($("#pc-suiv"));
+  }
+});
 $("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
 $("#vma-dist").addEventListener("input", renderVma);
 $("#rate-dialog").addEventListener("close", () => {

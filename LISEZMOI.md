@@ -31,7 +31,9 @@ Pour savoir où en est le cycle, demande « où en est-on ? » : Claude le lit d
 
 Claude n'écrit jamais lui-même dans Intervals.icu : c'est toi qui appliques, depuis l'application.
 Le dossier `coach-ia/` contient tes données de santé, dont ta fiche coureur (`coureur.md` : VMA, allures, objectif) :
-il n'est jamais publié sur GitHub. Pour la remplir ou la mettre à jour, utilise l'onglet **Ma fiche** de l'application.
+il n'est jamais publié sur GitHub. L'onglet **Ma fiche** de l'application montre ce qui est rempli ; pour la remplir,
+clique sur « Compléter ma fiche » (ou « Modifier » à côté d'une question) : un parcours guidé pose une question
+à la fois et enregistre à chaque étape.
 
 Autre option, sans conversation : le bouton « Analyse automatique (abonnement Claude) » lance Claude Code en arrière-plan
 (`claude -p`) avec ton abonnement : aucune clé API, rien à payer en plus. L'analyse prend quelques minutes et compte

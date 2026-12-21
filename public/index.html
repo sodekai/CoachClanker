@@ -171,18 +171,9 @@
         </div>
       </div>
     </section>
-    <!-- MA FICHE -->
+    <!-- MA FICHE : consultation (lecture seule) ; la saisie passe par le parcours guidé ci-dessous -->
     <section id="fiche" class="panel">
-      <div class="card fiche-intro">
-        <h2>Ma fiche coureur</h2>
-        <p class="muted">
-          Le coach relit cette fiche à chaque cycle : ton objectif, ton niveau, ton temps disponible, ton autre sport.
-          Il ne voit dans Intervals.icu que tes 4 dernières semaines de course ; tout le reste n'arrive que par ici.
-          Tes réponses sont enregistrées dans <code>coach-ia/coureur.md</code>, sur ce PC, jamais publiées.
-        </p>
-        <div id="fiche-progress"></div>
-      </div>
-      <form id="fiche-form"></form>
+      <div id="fiche-vue"></div>
     </section>
 
     <!-- COACH IA -->
@@ -207,6 +198,17 @@
       <div id="coach-result"></div>
     </section>
   </main>
+
+  <!-- PARCOURS GUIDÉ : remplir la fiche, une question par écran -->
+  <div id="parcours" class="parcours" hidden role="dialog" aria-modal="true" aria-label="Remplir ma fiche coureur">
+    <header class="pc-haut">
+      <div class="pc-marque"><span class="logo">🏃</span> Ma fiche coureur</div>
+      <button type="button" class="ghost small" data-pc="fermer" aria-keyshortcuts="Escape">Enregistrer et fermer</button>
+    </header>
+    <div class="pc-progres"><span id="pc-barre"></span></div>
+    <nav class="pc-etapes" id="pc-etapes" aria-label="Étapes"></nav>
+    <div class="pc-scene" id="pc-scene"></div>
+  </div>
 
   <dialog id="rate-dialog">
     <form method="dialog" id="rate-form">
