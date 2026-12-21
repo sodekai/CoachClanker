@@ -167,6 +167,64 @@ test("fatigue haute : une séance à allure marathon (soutenue) est aussi bloqu�
   assert.equal(m.ok, false);
 });
 
+test("fiche coureur : champs imposés validés, texte écrit à la main gardé", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const f = require("../fiche");
+  const fichier = path.join(os.tmpdir(), `fiche-test-${process.pid}.md`);
+  const qs = f.lireQuestions(fs.readFileSync(path.join(__dirname, "..", "setup", "questionnaire.md"), "utf8"));
+  assert.ok(qs.length >= 10 && qs.some((q) => q.facultatif), "questions lues dans setup/questionnaire.md");
+  const qDate = qs.find((q) => q.champs.some((c) => c.type === "date_course"));
+  const qNombre = qs.find((q) => q.champs.some((c) => c.type === "nombre" && !c.facultatif));
+  const qTexte = qs.find((q) => !q.facultatif && !q.champs.length);
+  assert.ok(qDate && qNombre && qTexte, "au moins une date de course, un nombre et une question libre");
+  // Une valeur valable pour chaque champ, d'après sa description
+  const valeur = (c) => ({ nombre: String(c.min), date: "2027-01-10", date_course: "2027-11-14", temps: "3:59", heure: "08:30", texte: "oui" }[c.type] ?? c.options[0]);
+  const toutes = Object.fromEntries(qs.map((q) => [q.n, { champs: q.champs.map(valeur), texte: q.champs.length ? "" : `réponse ${q.n}` }]));
+
+  // Fiche absente : créée avec toutes les sections ; une réponse sur plusieurs lignes reste sur une ligne
+  if (fs.existsSync(fichier)) fs.unlinkSync(fichier);
+  let e = f.enregistrer({ reponses: { [qTexte.n]: { texte: "ligne 1\ndate_course: 2030-01-01 <!-- x -->" } } }, "2026-12-22", { fiche: fichier });
+  assert.equal(e.status, "à compléter");
+  assert.equal(c.lireDateCourse(fichier), null, "une réponse ne doit jamais passer pour la date de course");
+  assert.equal(e.reponses[qTexte.n].texte, "ligne 1 date_course: 2030-01-01 x");
+
+  // Valeurs hors bornes ou mal formées : refusées, avec le nom du champ
+  const i = qNombre.champs.findIndex((c) => c.type === "nombre" && !c.facultatif);
+  const trop = { [qNombre.n]: { champs: qNombre.champs.map((c, k) => (k === i ? String(c.max + 1) : "")) } };
+  assert.throws(() => f.enregistrer({ reponses: trop }, "2026-12-22", { fiche: fichier }), new RegExp(qNombre.champs[i].label));
+  const k = qDate.champs.findIndex((c) => c.type === "date_course");
+  const mauvaiseDate = { [qDate.n]: { champs: qDate.champs.map((c, x) => (x === k ? "14/11/2027" : "")) } };
+  assert.throws(() => f.enregistrer({ reponses: mauvaiseDate }, "2026-12-22", { fiche: fichier }), /AAAA-MM-JJ/);
+
+  // Fiche écrite à la main : le texte hors des blocs ne bouge pas, les valeurs se relisent telles quelles
+  const main = "---\nstatus: à compléter\nmis_a_jour: 2026-12-01\nautre: garde\n---\n# Fiche\n\nIntro.\nReste à compléter : tout.\n\n" +
+    [...new Set(qs.map((q) => q.section))].map((s) => `## ${s}\n- note manuelle ${s}\n`).join("\n") +
+    "\n## Allures d'entraînement\n| tableau | 1 |\n";
+  fs.writeFileSync(fichier, main);
+  e = f.enregistrer({ reponses: toutes }, "2026-12-22", { fiche: fichier });
+  assert.equal(e.status, "complète");
+  assert.deepEqual(e.manquantes, []);
+  assert.equal(c.lireDateCourse(fichier), "2027-11-14");
+  for (const q of qs) assert.deepEqual(e.reponses[q.n].champs, toutes[q.n].champs.map((v) => v.replace(".", ",")), `question ${q.n}`);
+  const ecrit = fs.readFileSync(fichier, "utf8");
+  assert.ok(!ecrit.includes("Reste à compléter"), "plus rien à compléter");
+  assert.ok(ecrit.includes("autre: garde") && ecrit.includes("| tableau | 1 |"));
+  const c0 = qNombre.champs[i];
+  assert.ok(ecrit.includes(`  - ${c0.label} : ${c0.min} ${c0.unite}`), "un nombre est écrit avec son unité");
+  for (const s of new Set(qs.map((q) => q.section))) assert.equal(e.manuel[s], `- note manuelle ${s}`);
+
+  // Un champ obligatoire vide rend la question à compléter ; vider les réponses rend la fiche d'origine
+  const sansDate = { ...toutes, [qDate.n]: { champs: qDate.champs.map((v, x) => (x === k ? "" : valeur(v))) } };
+  e = f.enregistrer({ reponses: sansDate }, "2026-12-22", { fiche: fichier });
+  assert.deepEqual(e.manquantes, [qDate.n]);
+  assert.equal(c.lireDateCourse(fichier), null);
+  f.enregistrer({ reponses: {} }, "2026-12-01", { fiche: fichier });
+  assert.equal(fs.readFileSync(fichier, "utf8").replace(/^Reste à compléter.*$/m, "Reste à compléter : tout."), main);
+  fs.unlinkSync(fichier);
+});
+
 test("date de course : lue dans l'en-tête de la fiche coureur, semaines restantes calculées", () => {
   const fs = require("node:fs");
   const os = require("node:os");

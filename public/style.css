@@ -158,3 +158,38 @@ dialog h3 { margin-top: 0; }
 .badge.act-garder { background: #f3f4f6; color: var(--muted); margin-left: 0; }
 .coach-steps { font-size: 14px; margin: 8px 0 4px; padding-left: 20px; }
 .coach-steps q { font-style: italic; }
+
+/* Ma fiche */
+.fiche-banner {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 12px 16px; margin-bottom: 16px; border-radius: var(--radius);
+  background: var(--accent-soft); border: 1px solid #fed7aa;
+}
+.fiche-banner .sub { display: block; color: var(--muted); font-size: 13px; }
+.fiche-banner button { flex-shrink: 0; }
+.fiche-intro { margin-bottom: 16px; }
+.fiche-bar { height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; margin: 4px 0 6px; }
+.fiche-bar span { display: block; height: 100%; background: var(--accent); }
+.fiche-intro .sub, .fiche-save .sub { color: var(--muted); font-size: 13px; }
+.fiche-section { margin-bottom: 16px; }
+.fiche-q { color: var(--ink); font-size: 14px; margin-bottom: 14px; }
+.fiche-q .fiche-n { font-weight: 700; color: var(--accent); }
+.fiche-q textarea { font-family: inherit; font-size: 14px; }
+.fiche-q.manque legend + textarea { border-color: #fdba74; }
+.fiche-deja { margin: -4px 0 12px; font-size: 13px; }
+.fiche-deja summary { cursor: pointer; color: var(--accent); }
+.fiche-deja pre { white-space: pre-wrap; font-family: inherit; background: var(--bg); padding: 8px 10px; border-radius: 8px; margin: 6px 0 0; }
+.fiche-save {
+  position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center;
+  padding: 12px 0; background: var(--bg);
+}
+fieldset.fiche-q { border: 0; padding: 0; margin: 0 0 18px; min-width: 0; }
+fieldset.fiche-q legend { padding: 0; margin-bottom: 8px; font-size: 14px; }
+.fiche-champs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; margin-bottom: 8px; }
+.fiche-champ { margin: 0; font-size: 13px; color: var(--muted); }
+.fiche-champ .opt { font-size: 12px; }
+.fiche-champ.vide input, .fiche-champ.vide select { border-color: #fdba74; }
+.fiche-unite { display: flex; align-items: center; gap: 6px; }
+.fiche-unite input { flex: 1; min-width: 0; }
+.fiche-unite span { white-space: nowrap; color: var(--ink); font-size: 13px; margin-top: 4px; }
+.fiche-q input:invalid { border-color: #dc2626; background: #fff7f7; }

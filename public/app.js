@@ -671,6 +671,113 @@ async function applyCoach() {
   }
 }
 
+// ---------- Ma fiche (questionnaire) ----------
+// Les questions viennent du serveur (setup/questionnaire.md) ; les réponses vont dans coach-ia/coureur.md.
+
+let fiche = null;
+
+async function loadFiche() {
+  try {
+    fiche = await api("GET", "/api/fiche");
+    renderFiche();
+  } catch (e) {
+    $("#fiche-form").innerHTML = `<div class="warn">Impossible de lire la fiche : ${esc(e.message)}</div>`;
+  }
+}
+
+function renderFicheBanner() {
+  const zone = $("#fiche-banner");
+  const reste = fiche ? fiche.manquantes.length : 0;
+  if (!fiche || !reste) { zone.innerHTML = ""; return; }
+  zone.innerHTML = `<div class="fiche-banner">
+    <div><b>Ta fiche coureur est à compléter : ${reste} question${reste > 1 ? "s" : ""} sans réponse.</b>
+    <span class="sub">Sans elles, le coach devine ta phase de préparation, ton temps disponible et ton autre sport.</span></div>
+    <button type="button" class="primary small" data-goto="fiche">Compléter ma fiche</button>
+  </div>`;
+}
+
+function renderFicheProgress() {
+  const obligatoires = fiche.questions.filter((q) => !q.facultatif).length;
+  const reste = fiche.manquantes.length;
+  const pct = Math.round(((obligatoires - reste) / obligatoires) * 100);
+  $("#fiche-progress").innerHTML = `
+    <div class="fiche-bar"><span style="width:${pct}%"></span></div>
+    <div class="sub">${reste
+      ? `${obligatoires - reste} réponses sur ${obligatoires} · reste les questions ${fiche.manquantes.join(", ")}`
+      : "Fiche complète : le coach a tout ce qu'il lui faut."}${fiche.mis_a_jour ? ` · mise à jour le ${esc(fiche.mis_a_jour)}` : ""}</div>`;
+}
+
+// Un champ imposé : le contrôle qui ne laisse saisir que des valeurs valables (le serveur revérifie).
+function ficheChamp(q, c, i, v) {
+  const attrs = `data-q="${q.n}" data-c="${i}"`;
+  let ctl;
+  if (c.type === "choix" || c.type === "jour") {
+    ctl = `<select ${attrs}><option value="">—</option>${c.options.map((o) =>
+      `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  } else if (c.type === "nombre") {
+    ctl = `<div class="fiche-unite"><input type="number" inputmode="decimal" step="any" min="${c.min}" max="${c.max}"
+      ${attrs} value="${esc(String(v).replace(",", "."))}" placeholder="${c.min} à ${c.max}"><span>${esc(c.unite)}</span></div>`;
+  } else if (c.type === "date" || c.type === "date_course") {
+    ctl = `<input type="date" ${attrs} value="${esc(v)}">`;
+  } else if (c.type === "heure") {
+    ctl = `<input type="time" ${attrs} value="${esc(v)}">`;
+  } else if (c.type === "temps") {
+    ctl = `<input type="text" ${attrs} value="${esc(v)}" pattern="\\d{1,2}:\\d{2}" placeholder="h:mm, ex. 3:59" title="heures:minutes, ex. 3:59">`;
+  } else {
+    ctl = `<input type="text" maxlength="200" ${attrs} value="${esc(v)}">`;
+  }
+  return `<label class="fiche-champ${!c.facultatif && !v ? " vide" : ""}">${esc(c.label)}${c.facultatif ? ' <span class="opt">(facultatif)</span>' : ""}${ctl}</label>`;
+}
+
+function renderFiche() {
+  renderFicheBanner();
+  renderFicheProgress();
+  const sections = [...new Set(fiche.questions.map((q) => q.section))];
+  const manque = new Set(fiche.manquantes);
+  $("#fiche-form").innerHTML = sections.map((s) => {
+    const deja = fiche.manuel[s];
+    return `<div class="card fiche-section">
+      <h2>${esc(s)}</h2>
+      ${deja ? `<details class="fiche-deja"><summary>Déjà écrit dans ta fiche</summary><pre>${esc(deja)}</pre></details>` : ""}
+      ${fiche.questions.filter((q) => q.section === s).map((q) => {
+        const r = fiche.reponses[q.n] || { champs: [], texte: "" };
+        return `<fieldset class="fiche-q${manque.has(q.n) ? " manque" : ""}">
+          <legend><span class="fiche-n">${q.n}.</span> ${esc(q.texte.replace(/^Facultatif\s*:\s*/i, ""))}
+            ${q.facultatif ? '<span class="badge">facultatif</span>' : ""}
+            ${manque.has(q.n) ? '<span class="badge watch">à compléter</span>' : ""}</legend>
+          ${q.champs.length ? `<div class="fiche-champs">${q.champs.map((c, i) => ficheChamp(q, c, i, r.champs[i] || "")).join("")}</div>` : ""}
+          <textarea rows="2" maxlength="600" data-q="${q.n}" data-texte
+            placeholder="${q.champs.length ? "Précisions (facultatif)" : "Ta réponse"}">${esc(r.texte || "")}</textarea>
+        </fieldset>`;
+      }).join("")}
+    </div>`;
+  }).join("") + `<div class="fiche-save">
+      <button type="submit" class="primary" id="fiche-submit">Enregistrer ma fiche</button>
+      <span class="sub">Tu peux enregistrer à tout moment et revenir plus tard.</span>
+    </div>`;
+}
+
+async function saveFiche(ev) {
+  ev.preventDefault();
+  const btn = $("#fiche-submit");
+  const reponses = {};
+  const de = (n) => (reponses[n] = reponses[n] || { champs: [], texte: "" });
+  document.querySelectorAll("#fiche-form [data-c]").forEach((el) => { de(el.dataset.q).champs[Number(el.dataset.c)] = el.value; });
+  document.querySelectorAll("#fiche-form [data-texte]").forEach((el) => { de(el.dataset.q).texte = el.value; });
+  btn.disabled = true;
+  try {
+    fiche = await api("PUT", "/api/fiche", { reponses });
+    renderFiche();
+    status(fiche.manquantes.length
+      ? `Fiche enregistrée. Reste ${fiche.manquantes.length} question${fiche.manquantes.length > 1 ? "s" : ""} à compléter.`
+      : "Fiche enregistrée : elle est complète.", "ok");
+  } catch (e) {
+    status("Fiche non enregistrée : " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- Événements de l'interface ----------
 
 function showTab(name) {
@@ -705,6 +812,7 @@ $("#wk-form").addEventListener("submit", submitWorkout);
 $("#wk-desc").addEventListener("input", checkPaceWarning);
 $("#wk-tpl").addEventListener("change", (e) => applyTemplate(e.target.value));
 $("#feel-form").addEventListener("submit", submitFeel);
+$("#fiche-form").addEventListener("submit", saveFiche);
 $("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
 $("#vma-dist").addEventListener("input", renderVma);
 $("#rate-dialog").addEventListener("close", () => {
@@ -717,3 +825,4 @@ renderTemplateOptions();
 resetWorkoutForm();
 renderScales();
 loadAll();
+loadFiche();

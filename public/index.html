@@ -25,6 +25,7 @@
     <button class="tab" data-tab="progress">Progression</button>
     <button class="tab" data-tab="coach">Coach IA</button>
     <button class="tab" data-tab="settings">Réglages</button>
+    <button class="tab" data-tab="fiche">Ma fiche</button>
   </nav>
 
   <div id="alert-zone"></div>
@@ -33,6 +34,7 @@
   <main>
     <!-- TABLEAU DE BORD -->
     <section id="dashboard" class="panel active">
+      <div id="fiche-banner"></div>
       <div class="grid3">
         <div class="card" id="week-card"></div>
         <div class="card" id="form-card"></div>
@@ -169,6 +171,20 @@
         </div>
       </div>
     </section>
+    <!-- MA FICHE -->
+    <section id="fiche" class="panel">
+      <div class="card fiche-intro">
+        <h2>Ma fiche coureur</h2>
+        <p class="muted">
+          Le coach relit cette fiche à chaque cycle : ton objectif, ton niveau, ton temps disponible, ton autre sport.
+          Il ne voit dans Intervals.icu que tes 4 dernières semaines de course ; tout le reste n'arrive que par ici.
+          Tes réponses sont enregistrées dans <code>coach-ia/coureur.md</code>, sur ce PC, jamais publiées.
+        </p>
+        <div id="fiche-progress"></div>
+      </div>
+      <form id="fiche-form"></form>
+    </section>
+
     <!-- COACH IA -->
     <section id="coach" class="panel">
       <div class="card">
