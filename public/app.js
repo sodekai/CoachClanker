@@ -1,7 +1,6 @@
 // Coach Marathon - interface
 // Toutes les requêtes passent par le serveur local (/api/...), qui ajoute la clé API.
 
-const MARATHON_PACE = 340; // 5'40/km en secondes
 
 const state = {
   activities: [],
@@ -497,15 +496,13 @@ function renderProgress() {
   const pw = weeks.map((w) => (w.dist > 0 ? w.time / (w.dist / 1000) : null));
   const valid = pw.filter(Boolean);
   if (valid.length > 1) {
-    const lo = Math.min(...valid, MARATHON_PACE) - 15;
-    const hi = Math.max(...valid, MARATHON_PACE) + 15;
+    const lo = Math.min(...valid) - 15;
+    const hi = Math.max(...valid) + 15;
     const xs = (i) => P + 20 + (i / (pw.length - 1)) * (W - P * 2 - 20);
     const ys = (v) => P + ((v - lo) / (hi - lo)) * (H - P * 2); // plus rapide = plus haut
     const dots = pw.map((v, i) => (v ? `<circle cx="${xs(i)}" cy="${ys(v)}" r="4" fill="#c2410c"><title>${fmtPace(v)}</title></circle>` : "")).join("");
     const path = pw.map((v, i) => (v ? `${xs(i).toFixed(1)},${ys(v).toFixed(1)}` : null)).filter(Boolean).join(" ");
     $("#chart-pace").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
-      <line x1="${P}" x2="${W - P}" y1="${ys(MARATHON_PACE)}" y2="${ys(MARATHON_PACE)}" stroke="#15803d" stroke-dasharray="6 5"/>
-      <text x="${W - P}" y="${ys(MARATHON_PACE) - 5}" text-anchor="end" style="fill:#15803d">5'40</text>
       <polyline fill="none" stroke="#c2410c" stroke-width="2" points="${path}"/>${dots}
       <text x="${P}" y="${P}">${fmtPace(lo)}</text><text x="${P}" y="${H - P}">${fmtPace(hi)}</text></svg>`;
   } else {
@@ -541,19 +538,14 @@ function renderVma() {
   const vma = d / 100; // km/h
   const pace = (pct) => 3600 / (vma * pct);
   const thresholdMs = (vma * 0.85) / 3.6;
-  const marathonPct = Math.round((3600 / MARATHON_PACE / vma) * 100);
   $("#vma-result").innerHTML = `
     <p><span class="big">${vma.toFixed(1).replace(".", ",")} km/h</span> <span class="sub">de VMA</span></p>
     <table class="paces">
       <tr><td>Footing / endurance (65-75 % VMA)</td><td>${fmtPace(pace(0.75))} à ${fmtPace(pace(0.65))}</td></tr>
-      <tr><td>Allure marathon visée (5'40/km)</td><td>${marathonPct} % VMA</td></tr>
       <tr><td>Seuil (≈ 85 % VMA)</td><td>${fmtPace(pace(0.85))}</td></tr>
       <tr><td>VMA (100 %)</td><td>${fmtPace(pace(1))}</td></tr>
       <tr><td>400 m à VMA</td><td>${Math.round(400 / (vma / 3.6))} s</td></tr>
     </table>
-    <p class="muted">${marathonPct > 80
-      ? "Ton allure marathon visée est encore exigeante par rapport à ta VMA actuelle : la préparation va servir à la rapprocher."
-      : "Ton allure marathon visée est cohérente avec ta VMA actuelle."}</p>
     <button class="primary" id="save-threshold" data-ms="${thresholdMs.toFixed(4)}">Enregistrer l'allure seuil (${fmtPace(pace(0.85))}) dans Intervals</button>`;
 }
 

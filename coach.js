@@ -232,7 +232,7 @@ async function construireContexte(intervals) {
       const d = addDays(now, i);
       return { date: iso(d), jour: JOURS_SEMAINE[d.getDay()] };
     }),
-    objectif: "Marathon de Bordeaux, novembre 2027, en moins de 4h (allure 5'40/km). 3 séances de course par semaine + un autre sport. Accès piste et club.",
+    objectif: "Celui de la fiche coureur (question 1), si tu l'as. Sinon, ne suppose ni course, ni date, ni temps, ni allure visée : reste en phase Foncier et demande-le au coureur. 3 séances de course par semaine + un autre sport. Accès piste et club.",
     date_course: dateCourse,
     semaines_avant_course: semainesAvant(today, dateCourse),
     allure_seuil: reglages && reglages.threshold_pace ? fmtAllure(1000 / reglages.threshold_pace) : null,
@@ -333,7 +333,7 @@ Principes d'entraînement :
 - Fais progresser quand tout passe facilement ; allège quand les signaux de fatigue s'accumulent (fatigue, mauvais sommeil, courbatures, effort perçu élevé sur des sorties faciles, FC élevée à allure facile, forme très négative). Une semaine allégée toutes les 3 à 4 semaines.
 - Une douleur signalée mène au repos ou à une consultation, jamais à une séance plus dure. Tu ne remplaces pas un avis médical.
 
-Phases de la préparation, d'après "semaines_avant_course" (si null, estime-la à partir de l'objectif et rappelle au coureur de donner la date exacte) :
+Phases de la préparation, d'après "semaines_avant_course" (si null, estime-la à partir de l'objectif s'il est donné, et rappelle au coureur de donner la date exacte) :
 - Foncier, plus de 32 semaines : footings, sortie longue qui s'allonge doucement, accélérations ; une séance de qualité légère par semaine (fartlek, côtes, footing progressif, VMA courte) une fois 4 semaines de régularité acquises.
 - Développement, de 32 à 17 semaines : une séance de qualité par semaine, VMA (courte puis longue) d'abord, puis seuil ; sortie longue de 1h30 à 2h. Un 10 km test vers 22 semaines pour recaler les allures.
 - Spécifique, de 16 à 4 semaines : seuil et allure marathon ; sortie longue jusqu'à 2h45-3h (le pic entre 8 et 4 semaines avant), une fois sur deux ou trois avec des blocs à allure marathon ; un semi-marathon de préparation 3 à 5 semaines avant. Le footing reste facile : jamais trois séances dures dans la semaine.
