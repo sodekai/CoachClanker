@@ -14,4 +14,5 @@
 - [Pete Pfitzinger (Advanced Marathoning)](pfitzinger.md) - Des plans marathon pour coureurs à gros volume ; on peut emprunter sa typologie de séances, pas ses plans.
 - [Répartition polarisée (et le « 80/20 »)](polarise.md) - Beaucoup de facile, du très dur, presque rien entre les deux ; aussi efficace que le pyramidal en méta-analyse, pas meilleur.
 - [Répartition pyramidale](pyramidal.md) - Beaucoup de facile, un peu de modéré, encore moins de dur ; ce que font les marathoniens rapides, et le choix par défaut pour un amateur.
+- [Semaine allégée et volume de reprise](semaine_allegee.md) - Après une semaine allégée, revenir au volume d'avant si les signaux du coureur sont bons, jamais au-dessus ; le coach choisit, car aucune étude n'a comparé les reprises.
 - [Répartition dominée par le seuil](seuil_dominant.md) - Beaucoup de modéré ; une revue ancienne la trouve moins efficace, les méta-analyses récentes ne voient pas de différence nette.

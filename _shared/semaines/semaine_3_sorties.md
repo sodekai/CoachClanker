@@ -37,15 +37,16 @@ Le facile se compte en minutes : environ 80 % du temps de course, même si une s
 | Dimanche | [sortie longue](../seances/sortie_longue.md), de 60 à 90 min | sortie longue, de 1 h 30 à 2 h | sortie longue jusqu'à 2 h 45 à 3 h (pic entre 8 et 4 semaines avant) ; une fois sur deux ou trois [avec allure marathon](../seances/sortie_longue_allure_marathon.md), qui compte alors comme 2e qualité | sortie longue réduite ; la dernière vraie environ 3 semaines avant la course |
 
 - La qualité tombe au moins 48 h avant la sortie longue : la récupération après un seuil prend 24 à 48 h, au moins 48 h après une séance très intense (Stanley 2013).
-- Allonger la sortie longue au-delà de 1 h 30 demande environ 25 km par semaine stables depuis 3 semaines ; au-delà de 2 h, 30 à 35 km (consignes du coach, d'après la fiche [sortie longue](../seances/sortie_longue.md)).
+- Allonger la sortie longue au-delà de 1 h 30 demande environ 25 km par semaine stables depuis 3 semaines ; au-delà de 2 h, 30 à 35 km (consignes du coach ; la fiche [sortie longue](../seances/sortie_longue.md) ne donne que le premier seuil).
 
 ## Semaine allégée
 - Toutes les 3 à 4 semaines, les mêmes 3 sorties à environ 80 % du volume de la semaine précédente : sortie longue raccourcie, qualité plus courte ou remplacée par un footing + accélérations (consignes du coach).
+- La semaine d'après : au plus le volume d'avant l'allègement, sans rien ajouter ; le coach choisit d'après la fatigue, le sommeil et les footings faciles (voir [semaine allégée](../methodes/semaine_allegee.md)).
 
 ## Ce qui ne change pas
 - Jamais 3 séances dures dans la semaine ; au plus 2, jamais deux jours de suite.
 - L'autre sport, s'il est intense (sport collectif, CrossFit), compte comme une séance dure : ni la veille de la qualité, ni à côté de la sortie longue (voir [cross-training](../seances/cross_training.md)).
-- Volume au plus +10 % par semaine ; aucune sortie plus longue de 10 % que la plus longue des 30 derniers jours, ni de plus de 3 h.
+- Volume au plus +10 % par semaine, sauf au retour d'une semaine allégée ; aucune sortie plus longue de 10 % que la plus longue des 30 derniers jours, ni de plus de 3 h.
 
 ## Sources
 - [Fokkema et al. 2020](https://doi.org/10.1111/sms.13725) : volume, sortie longue et chrono chez 441 amateurs.

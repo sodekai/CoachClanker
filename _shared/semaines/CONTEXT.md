@@ -4,7 +4,7 @@ Un rayon de fiches de référence, une par nombre de sorties dans la semaine : c
 
 ## Ce que ce rayon contient, et ce qu'il ne contient pas
 - Une semaine type assemble des séances : chacune a sa fiche dans [_shared/seances/](../seances/CONTEXT.md), citée dans le libellé `emprunts` et liée dans le tableau. Allure, cible et déroulé restent dans [public/seances.js](../../public/seances.js) : une fiche de semaine n'en recopie rien.
-- Les phases et leurs bornes sont celles des consignes du coach (`coach.js`) : foncier à plus de 32 semaines de la course, développement de 32 à 17, spécifique de 16 à 4, affûtage les 3 dernières semaines.
+- Les phases et leurs bornes sont celles des consignes du coach (`coach.js`) : foncier à plus de 32 semaines de la course, développement de 32 à 17, spécifique de 16 à 4, semaine 3 pour la dernière sortie longue, affûtage les 3 dernières semaines (2, 1 et 0).
 - Les règles qui protègent le coureur restent dans `coach.js` et [AGENTS.md](../../AGENTS.md). Elles plafonnent aujourd'hui la semaine à 3 sorties : les semaines à 4 et 5 sorties sont des références, marquées `programmable: non`, que le coach ne proposera pas. Une fiche ne change jamais ce plafond ; le relever est une décision du coureur, qui demande de modifier `coach.js`, `AGENTS.md` et les tests.
 - Rien de personnel : le dépôt est public. Les données du coureur restent dans `coach-ia/`.
 - Ce rayon n'est pas une entrée de l'étape 02 : la semaine type à 3 sorties est déjà dans les consignes du coach. On lit une fiche seulement pour répondre à une question sur l'organisation de la semaine, ou sur le passage à plus de sorties.

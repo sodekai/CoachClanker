@@ -22,9 +22,9 @@ Les fichiers sont dans `coach-ia/` (`ls -t coach-ia` les liste du plus récent a
 |---|---|---|
 | `coureur.md` absent | fiche coureur à créer | [questionnaire](setup/questionnaire.md) |
 | `contexte.json` absent, ou son `donnees.aujourdhui` n'est pas la date du jour | cycle pas commencé | étape 01 |
-| `proposition.json` absent, ou son `aujourdhui` diffère de celui de `contexte.json` | proposition à écrire | étape 02 |
+| `proposition.json` absent, son `aujourdhui` diffère de `donnees.aujourdhui` dans `contexte.json`, ou plus ancien que `contexte.json` | proposition à écrire | étape 02 |
 | `check.md` absent, plus ancien que `proposition.json`, ou sa 2e ligne ne cite pas ce même jour | proposition non vérifiée | vérification de l'étape 02 |
-| `check.md` commence par `fail` | proposition bloquée | la corriger, puis revérifier |
+| `check.md` commence par `fail` | proposition bloquée | point 6 de l'étape 02 |
 | `check.md` commence par `pass` | prête | le coureur la charge et l'applique dans l'onglet **Coach IA** |
 
 Ce qui a été appliqué n'est pas écrit sur le disque : au cycle suivant, `contexte.json` le montre dans les séances prévues.

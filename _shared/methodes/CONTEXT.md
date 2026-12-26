@@ -1,6 +1,6 @@
 # Fiches de méthodes - ce que la recherche dit des grandes méthodes d'entraînement
 
-Un rayon de fiches de référence, une par grande méthode : les écoles d'entraîneurs (Lydiard, Daniels…), les façons de répartir l'intensité (polarisé, pyramidal…) et les façons d'organiser la saison (périodisation). Chaque fiche dit ce que la méthode propose, ce que les études en montrent, et ce qu'un coureur à 3 sorties par semaine peut en emprunter. La liste est dans [_index.md](_index.md), généré par script : ne le modifie pas à la main.
+Un rayon de fiches de référence, une par grande méthode : les écoles d'entraîneurs (Lydiard, Daniels…), les façons de répartir l'intensité (polarisé, pyramidal…) et les façons d'organiser la saison (périodisation, [semaine allégée](semaine_allegee.md)). Chaque fiche dit ce que la méthode propose, ce que les études en montrent, et ce qu'un coureur à 3 sorties par semaine peut en emprunter. La liste est dans [_index.md](_index.md), généré par script : ne le modifie pas à la main.
 
 ## Ce que ce rayon contient, et ce qu'il ne contient pas
 - Une méthode n'est pas une séance : les séances qu'elle utilise ont leur fiche dans [_shared/seances/](../seances/CONTEXT.md), citées dans le libellé `emprunts`. Une fiche de méthode ne recopie pas une fiche de séance : elle la lie.

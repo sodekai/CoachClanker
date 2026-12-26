@@ -111,7 +111,7 @@
       famille: "specifique",
       intensite: "moderee",
       but: "Apprendre à accélérer en fin de course sur des jambes fatiguées, comme au marathon, sans le coût d'une séance dure.",
-      quand: "Phases de développement et spécifique, une sortie longue sur deux ou trois au plus, quand la sortie longue facile atteint au moins 1h15. En développement, elle compte comme la séance de qualité de la semaine.",
+      quand: "Phases de développement et spécifique, une sortie longue sur deux ou trois au plus, quand la sortie longue facile atteint au moins 1h15. En développement, fin plus courte (10 à 15 min), et elle compte comme la séance de qualité de la semaine.",
       allure: "Les trois quarts en endurance facile, puis le dernier quart progressivement jusqu'à l'allure marathon, jamais au-delà.",
       cible: "74-80 puis 84-88 % Pace",
       modele: {
@@ -126,7 +126,7 @@
       famille: "specifique",
       intensite: "moderee",
       but: "Graver l'allure du marathon dans les jambes et dans la tête, et la rendre plus économique.",
-      quand: "Phase spécifique (les 12 à 16 dernières semaines), une fois par semaine ou en alternance avec le seuil : de 2 x 10 min jusqu'à 3 x 5 km.",
+      quand: "Phase spécifique (les 12 à 16 dernières semaines), une fois par semaine ou en alternance avec le seuil : de 2 x 10 min jusqu'à 3 x 15-20 min.",
       allure: "L'allure visée au marathon : soutenue mais confortable, phrases courtes possibles (effort 5-6 sur 10) ; récupérations en footing.",
       cible: "allure marathon en % Pace (voir Allures)",
       modele: {
@@ -210,8 +210,8 @@
       cible: "108-112 % Pace, récupérations 60-70 % Pace",
       modele: {
         nom: "VMA longue 3 x 1000 m",
-        pace: "Échauffement\n- 20m 74-81% Pace\n\n3x\n- 1km 108-112% Pace\n- 2m30s 60-70% Pace\n\nRetour au calme\n- 10m 74-81% Pace",
-        texte: "Échauffement\n- Footing facile 20m\n\n3x\n- 1km soutenu et régulier\n- Trot 2m30s\n\nRetour au calme\n- Footing facile 10m",
+        pace: "Échauffement\n- 20m 74-81% Pace\n\n3x\n- 1km 108-112% Pace\n- 4m 60-70% Pace\n\nRetour au calme\n- 10m 74-81% Pace",
+        texte: "Échauffement\n- Footing facile 20m\n\n3x\n- 1km soutenu et régulier\n- Trot 4m\n\nRetour au calme\n- Footing facile 10m",
       },
     },
     {
@@ -235,7 +235,7 @@
       famille: "vma",
       intensite: "dure",
       but: "Renforcer les jambes en courant (mollets, cuisses, fessiers) et développer la puissance et la VMA, avec moins de chocs qu'à plat.",
-      quand: "Phases de foncier et de développement, une fois par semaine au plus, à la place de la VMA : pente de 5 à 8 %. Variante légère : 6 à 8 sprints en côte de 8-10 s en fin de footing.",
+      quand: "Phases de foncier et de développement, une fois par semaine au plus, à la place de la VMA : pente de 5 à 8 %. Variante légère : 6 à 8 sprints en côte de 8-10 s en fin de footing, après au moins 4 semaines de lignes droites bien tolérées.",
       allure: "À l'effort, pas à l'allure (la pente fausse la montre) : montée dynamique à 8 sur 10, buste droit, bras actifs ; redescente en trottinant.",
       cible: "échauffement 74-81 % Pace, montées sans cible",
       modele: {

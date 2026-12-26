@@ -1,4 +1,5 @@
 // Tests des garde-fous du coach IA, sans appel à Claude : npm test
+require("./sans-fiche");
 const assert = require("node:assert/strict");
 const c = require("../coach");
 
@@ -246,6 +247,10 @@ test("date de course : lue dans l'en-tête de la fiche coureur, semaines restant
   assert.equal(c.lireDateCourse(fichier), "2027-11-14");
   fs.writeFileSync(fichier, "---\nstatus: à compléter\n---\n# Fiche\n");
   assert.equal(c.lireDateCourse(fichier), null);
+  fs.writeFileSync(fichier, "---\nstatus: à compléter\n---\n# Fiche\ndate_course: 2030-01-01\n");
+  assert.equal(c.lireDateCourse(fichier), null, "une ligne du texte n'est pas l'en-tête");
+  fs.writeFileSync(fichier, "\uFEFF---\r\ndate_course: 2027-11-14\r\n---\r\n# Fiche\r\n");
+  assert.equal(c.lireDateCourse(fichier), "2027-11-14", "fiche enregistrée par le Bloc-notes");
   fs.unlinkSync(fichier);
   assert.equal(c.lireDateCourse(path.join(os.tmpdir(), "absent-coureur.md")), null);
   assert.equal(c.semainesAvant("2027-08-22", "2027-11-14"), 12);
@@ -341,13 +346,361 @@ test("dates : une séance datée de l'année précédente est bloquée", () => {
   assert.ok(ch[0].blocages.some((b) => /hors de la période/.test(b)));
 });
 
-// Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine
-const depart = new Date(2026, 11, 14); // un lundi
-for (let k = 0; k < 7; k++) {
-  BASE = new Date(depart.getFullYear(), depart.getMonth(), depart.getDate() + k);
-  for (const [nom, fn] of tests) {
-    try { fn(); n++; } catch (e) { console.error(`ÉCHEC (${iso(BASE)}) - ${nom}`); throw e; }
-  }
+// ---------- Parcours complet proposer puis appliquer, sur un faux Intervals.icu en mémoire ----------
+
+// Remplace l'horloge : « maintenant » vaut BASE à midi, plus h.decalageMs.
+async function avecHorloge(fn) {
+  const Vraie = globalThis.Date;
+  const h = { decalageMs: 0 };
+  const maintenant = () => new Vraie(BASE.getFullYear(), BASE.getMonth(), BASE.getDate(), 12).getTime() + h.decalageMs;
+  globalThis.Date = class extends Vraie {
+    constructor(...a) { if (a.length) super(...a); else super(maintenant()); }
+    static now() { return maintenant(); }
+  };
+  try { return await fn(h); } finally { globalThis.Date = Vraie; }
 }
-for (const [nom] of tests) console.log("ok -", nom);
-console.log(`\n${tests.length} tests × 7 jours de la semaine = ${n} vérifications réussies.`);
+
+// Calendrier fictif. panne(methode, chemin, numero) peut renvoyer un statut (rien n'est fait), « perdue »
+// (l'opération est faite mais la réponse se perd) ou « coupee » (rien n'est fait, exception réseau).
+function fauxIntervals(evenements, { activites, bienEtre = [] } = {}) {
+  let id = 1000;
+  let numero = 0;
+  const f = async (methode, chemin, corps) => {
+    await new Promise((r) => setImmediate(r));
+    const p = f.panne ? f.panne(methode, chemin, ++numero) : null;
+    if (typeof p === "number") return { status: p, data: null };
+    if (p === "coupee") throw new Error("fetch failed");
+    let r = { status: 200, data: null };
+    if (methode === "GET") {
+      const [, oldest, newest] = /oldest=([\d-]+)&newest=([\d-]+)/.exec(chemin) || [];
+      if (chemin.includes("/activities")) r.data = f.activites;
+      else if (chemin.includes("/wellness")) r.data = f.bienEtre;
+      else if (chemin.includes("/events")) r.data = structuredClone(f.evenements.filter((e) => e.start_date_local.slice(0, 10) >= oldest && e.start_date_local.slice(0, 10) <= newest));
+      else r.data = {};
+    } else {
+      f.ecritures.push(methode);
+      if (methode === "POST") { r.data = { ...corps, id: ++id }; f.evenements.push(r.data); }
+      else {
+        const k = f.evenements.findIndex((e) => e.id === Number(chemin.split("/").pop()));
+        if (k < 0) r = { status: 404, data: null };
+        else f.evenements.splice(k, 1);
+      }
+    }
+    if (p === "perdue") throw new Error("fetch failed");
+    return r;
+  };
+  // Par défaut : 4 semaines passées de 2 x 10 km (60 min), donc 20 km de référence et 22 km de plafond
+  const passees = [];
+  for (let s = 1; s <= 4; s++) for (const k of [1, 5]) {
+    const d = lundiDe(0); d.setDate(d.getDate() - 7 * s + k);
+    // la semaine -2 est plus légère : pas de semaine allégée due
+    passees.push({ id: `a${s}${k}`, type: "Run", name: "Footing", start_date_local: `${iso(d)}T08:00:00`, distance: s === 2 ? 8000 : 10000, moving_time: s === 2 ? 2880 : 3600 });
+  }
+  return Object.assign(f, { evenements, activites: activites || passees, bienEtre, ecritures: [], panne: null });
+}
+const seance = (id, date, nom, description) => ({ id, category: "WORKOUT", type: "Run", name: nom, description, start_date_local: `${date}T00:00:00` });
+const contenu = (f) => f.evenements.map((e) => `${e.start_date_local.slice(0, 10)} ${e.name}`).sort();
+const ajout = (date, description = "- 30m footing", nom = "Footing neuf") => ({ action: "ajouter", event_id: 0, date, type: "footing", nom, description, distance_km: 0, intensite: "facile", raison: "" });
+const modif = (event_id, date, description = "- 25m footing", nom = "Footing court") => ({ ...ajout(date, description, nom), action: "modifier", event_id });
+const retrait = (event_id, date) => ({ action: "supprimer", event_id, date, type: "repos", nom: "", description: "", distance_km: 0, intensite: "repos", raison: "" });
+const proposer = async (f, ajustements) => {
+  const r = await c.proposer(f, { mode: "fichier", brut: { analyse: "Bilan.", ajustements } });
+  r.indice = (g) => r.changes.find(g).index;
+  return r;
+};
+const estAjout = (x) => x.action === "ajouter";
+const estModif = (x) => x.action === "modifier";
+const estRetrait = (x) => x.action === "supprimer";
+const parcours = (nom, fn) => test(nom, () => avecHorloge(fn));
+
+parcours("appliquer : deux ajouts en deux fois ne dépassent pas ensemble le volume", async () => {
+  const f = fauxIntervals([seance(1, lundiProchain(5), "Footing A", "- 50m footing")]);
+  const r = await proposer(f, [retrait(1, lundiProchain(5)), ajout(lundiProchain(1), "- 40m footing", "N1"), ajout(lundiProchain(3), "- 40m footing", "N2")]);
+  assert.ok(r.changes.every((x) => x.ok), "les trois ensemble passent");
+  const [n1, n2] = ["N1", "N2"].map((nom) => r.indice((x) => x.nom === nom));
+  assert.ok((await c.appliquer(f, r.id, [n1])).resultats[0].ok);
+  await assert.rejects(c.appliquer(f, r.id, [n2]), /plafond/);
+  assert.equal(f.evenements.length, 2);
+  const fin = await c.appliquer(f, r.id, [n2, r.indice(estRetrait)]);
+  assert.ok(fin.resultats.every((x) => x.ok));
+  assert.deepEqual(contenu(f), [`${lundiProchain(1)} N1`, `${lundiProchain(3)} N2`]);
+});
+
+parcours("appliquer : la suppression d'abord, l'ajout qui en dépend ensuite", async () => {
+  const f = fauxIntervals([0, 2, 4].map((k, i) => seance(i + 1, lundiProchain(k), `F${i}`, "- 30m footing")));
+  const r = await proposer(f, [retrait(1, lundiProchain(0)), ajout(lundiProchain(6))]);
+  await c.appliquer(f, r.id, [r.indice(estRetrait)]);
+  const { resultats } = await c.appliquer(f, r.id, [r.indice(estAjout)]);
+  assert.ok(resultats[0].ok);
+  assert.equal(f.evenements.length, 3);
+});
+
+parcours("appliquer : indices répétés, double clic et demande renvoyée ne créent qu'une séance", async () => {
+  for (const change of [ajout(lundiProchain(1)), modif(1, lundiProchain(1))]) {
+    const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")].slice(change.action === "ajouter" ? 1 : 0));
+    const r = await proposer(f, [change]);
+    const i = r.indice((x) => x.action === change.action);
+    const deux = await Promise.allSettled([c.appliquer(f, r.id, [i, i]), c.appliquer(f, r.id, [i])]);
+    assert.equal(deux[0].status, "fulfilled");
+    assert.match(String(deux[1].reason), /déjà en cours/);
+    assert.deepEqual(contenu(f), [`${lundiProchain(1)} ${change.nom}`]);
+    assert.deepEqual((await c.appliquer(f, r.id, [i])).resultats, [{ index: i, ok: true }], "renvoyée : déjà faite");
+    assert.equal(f.evenements.length, 1);
+  }
+});
+
+parcours("modifier : si l'ancienne séance ne peut pas être retirée, réessayer termine sans en créer une troisième", async () => {
+  const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+  const r = await proposer(f, [modif(1, lundiProchain(1)), ajout(lundiProchain(4))]);
+  const tous = [r.indice(estModif), r.indice(estAjout)];
+  f.panne = (m) => (m === "DELETE" ? 500 : null);
+  const un = await c.appliquer(f, r.id, tous);
+  assert.match(un.resultats.find((x) => x.index === tous[0]).erreur, /ancienne et la nouvelle/);
+  // une douleur signalée entre-temps n'empêche pas de retirer l'ancienne séance
+  f.panne = null;
+  f.bienEtre = [{ id: jour(0), injury: 3 }];
+  const deux = await c.appliquer(f, r.id, [tous[0]]);
+  assert.deepEqual(deux.resultats, [{ index: tous[0], ok: true }]);
+  assert.equal(f.evenements.filter((e) => e.start_date_local.startsWith(lundiProchain(1))).length, 1);
+  assert.ok(contenu(f).includes(`${lundiProchain(1)} Footing court`));
+});
+
+parcours("modifier à moitié fait, puis proposé de nouveau : bloqué, pas de séance de plus", async () => {
+  const [a, b, d] = [1, 3, 5].map(lundiProchain);
+  for (const cible of [a, b]) {
+    const f = fauxIntervals([seance(1, a, "Footing A", "- 30m footing")]);
+    const r = await proposer(f, [modif(1, cible)]);
+    f.panne = (m) => (m === "DELETE" ? 500 : null);
+    assert.equal((await c.appliquer(f, r.id, [r.indice(estModif)])).resultats[0].ok, false);
+    f.panne = null;
+    const m = (await proposer(f, [modif(1, cible)])).changes.find(estModif);
+    assert.equal(m.ok, false);
+    assert.match(m.blocages.join(), /déjà dans ton calendrier.*Footing A/);
+  }
+  // Décaler des séances de même nom reste possible : l'une prend le jour que l'autre quitte
+  const g = fauxIntervals([seance(1, a, "Footing court", "- 30m footing"), seance(2, b, "Footing court", "- 30m footing")]);
+  assert.ok((await proposer(g, [modif(1, b), modif(2, d)])).changes.every((x) => x.ok));
+});
+
+parcours("réponse perdue après l'envoi : ni séance perdue, ni séance en double", async () => {
+  for (const perdue of ["POST", "DELETE"]) {
+    const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+    const r = await proposer(f, [modif(1, lundiProchain(2))]);
+    f.panne = (m) => (m === perdue ? "perdue" : null);
+    const { resultats } = await c.appliquer(f, r.id, [r.indice(estModif)]);
+    assert.ok(resultats[0].ok, perdue);
+    assert.deepEqual(contenu(f), [`${lundiProchain(2)} Footing court`], perdue);
+  }
+});
+
+parcours("réponse perdue et calendrier illisible : le coureur est prévenu, réessayer ne double pas", async () => {
+  for (const change of [ajout(lundiProchain(2)), modif(1, lundiProchain(2), "- 25m footing", "Footing neuf")]) {
+    const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+    const r = await proposer(f, [change]);
+    const i = r.indice((x) => x.action === change.action);
+    let envoye = false;
+    f.panne = (m) => { if (m === "POST") { envoye = true; return "perdue"; } return envoye ? "coupee" : null; };
+    const un = await c.appliquer(f, r.id, [i]);
+    assert.match(un.resultats[0].erreur, /vérifie ton calendrier/i);
+    assert.ok(contenu(f).includes(`${lundiProchain(1)} Footing A`), "l'ancienne n'est jamais retirée dans le doute");
+    f.panne = null;
+    assert.ok((await c.appliquer(f, r.id, [i])).resultats[0].ok);
+    assert.equal(f.evenements.filter((e) => e.name === "Footing neuf").length, 1);
+    assert.equal(f.evenements.length, change.action === "ajouter" ? 2 : 1);
+  }
+});
+
+parcours("création refusée ou réseau coupé : l'ancienne séance reste", async () => {
+  for (const panne of [422, 500, "coupee"]) {
+    const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+    const r = await proposer(f, [modif(1, lundiProchain(2))]);
+    f.panne = (m) => (m === "POST" ? panne : null);
+    assert.equal((await c.appliquer(f, r.id, [r.indice(estModif)])).resultats[0].ok, false);
+    assert.deepEqual(contenu(f), [`${lundiProchain(1)} Footing A`]);
+  }
+});
+
+parcours("échanger deux séances de jour : possible, et un échec au milieu se termine en réessayant", async () => {
+  const [a, b] = [lundiProchain(1), lundiProchain(3)];
+  const f = fauxIntervals([seance(1, a, "A", "- 30m footing"), seance(2, b, "B", "- 40m footing")]);
+  const r = await proposer(f, [modif(1, b, "- 30m footing", "A"), modif(2, a, "- 40m footing", "B")]);
+  const tous = r.changes.filter(estModif).map((x) => x.index);
+  let creations = 0;
+  f.panne = (m) => (m === "POST" && ++creations === 2 ? 422 : null);
+  assert.deepEqual((await c.appliquer(f, r.id, tous)).resultats.map((x) => x.ok), [true, false]);
+  assert.equal(f.evenements.length, 2);
+  f.panne = null;
+  assert.ok((await c.appliquer(f, r.id, tous)).resultats.every((x) => x.ok));
+  assert.deepEqual(contenu(f), [`${a} B`, `${b} A`]);
+});
+
+parcours("suppression en échec : l'ajout qui en dépendait n'est pas écrit", async () => {
+  const f = fauxIntervals([0, 2, 4].map((k, i) => seance(i + 1, lundiProchain(k), `F${i}`, "- 30m footing")));
+  const r = await proposer(f, [retrait(1, lundiProchain(0)), ajout(lundiProchain(6))]);
+  f.panne = (m) => (m === "DELETE" ? 500 : null);
+  const { resultats } = await c.appliquer(f, r.id, [r.indice(estRetrait), r.indice(estAjout)]);
+  assert.deepEqual(resultats.map((x) => x.ok), [false, false]);
+  assert.equal(f.evenements.length, 3, "jamais 4 sorties");
+});
+
+parcours("suppression : une séance déjà supprimée (404) compte comme faite", async () => {
+  const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+  const r = await proposer(f, [retrait(1, lundiProchain(1))]);
+  f.panne = (m) => { if (m === "DELETE") f.evenements.length = 0; return null; };
+  assert.ok((await c.appliquer(f, r.id, [r.indice(estRetrait)])).resultats[0].ok);
+});
+
+parcours("douleur ou fatigue signalée après l'analyse : la séance n'est pas écrite, le repos reste possible", async () => {
+  const f = fauxIntervals([seance(1, jour(1), "Footing A", "- 30m footing")]);
+  const r = await proposer(f, [retrait(1, jour(1)), ajout(lundiProchain(5))]);
+  f.bienEtre = [{ id: jour(0), injury: 3 }];
+  await assert.rejects(c.appliquer(f, r.id, r.changes.map((x) => x.index)), /Rien n'a été modifié.*Douleur/s);
+  assert.deepEqual(f.ecritures, []);
+  assert.ok((await c.appliquer(f, r.id, [r.indice(estRetrait)])).resultats[0].ok);
+  assert.equal(f.evenements.length, 0);
+
+  const g = fauxIntervals([]);
+  const s = await proposer(g, [{ ...ajout(lundiProchain(2), FARTLEK_COURT, "Fartlek"), type: "fartlek" }]);
+  assert.ok(s.changes[0].ok);
+  g.bienEtre = [{ id: jour(0), fatigue: 4 }];
+  await assert.rejects(c.appliquer(g, s.id, [0]), /Fatigue haute/);
+  assert.deepEqual(g.ecritures, []);
+});
+
+parcours("calendrier changé après l'analyse : séance retouchée ou disparue jamais écrasée", async () => {
+  for (const retouche of [(f) => { f.evenements[0].description = "- 20m footing"; }, (f) => { f.evenements.length = 0; }]) {
+    for (const change of [modif(1, lundiProchain(1)), retrait(1, lundiProchain(1))]) {
+      const f = fauxIntervals([seance(1, lundiProchain(1), "Footing A", "- 30m footing")]);
+      const r = await proposer(f, [change]);
+      retouche(f);
+      await assert.rejects(c.appliquer(f, r.id, [r.indice((x) => x.action === change.action)]), /calendrier/);
+      assert.deepEqual(f.ecritures, []);
+    }
+  }
+  const f = fauxIntervals([]);
+  const r = await proposer(f, [ajout(lundiProchain(1))]);
+  f.evenements.push(seance(7, lundiProchain(1), "Séance du club", "- 30m footing"));
+  await assert.rejects(c.appliquer(f, r.id, [0]), /Deux séances/);
+  assert.equal(f.evenements.length, 1);
+});
+
+parcours("minuit passé, proposition de plus de 2 h ou calendrier illisible : rien n'est écrit", async (h) => {
+  const f = fauxIntervals([]);
+  h.decalageMs = 11.5 * 3600 * 1000; // 23 h 30
+  let r = await proposer(f, [ajout(jour(0), "- 10m footing")]);
+  assert.ok(r.changes[0].ok);
+  h.decalageMs += 3600 * 1000;
+  await assert.rejects(c.appliquer(f, r.id, [0]), /hors de la période/);
+  h.decalageMs = 0;
+  r = await proposer(f, [ajout(lundiProchain(1))]);
+  f.panne = () => 503;
+  await assert.rejects(c.appliquer(f, r.id, [0]), /rien n'a été modifié/i);
+  f.panne = null;
+  h.decalageMs = 2.1 * 3600 * 1000;
+  await assert.rejects(c.appliquer(f, r.id, [0]), /expirée/);
+  assert.deepEqual(f.ecritures, []);
+});
+
+parcours("douleur : le test protégé reste supprimable par la règle de repos", async () => {
+  const f = fauxIntervals([seance(1, jour(1), "Test VMA", "- 20m footing\n- 6m test")], { bienEtre: [{ id: jour(0), injury: 2 }] });
+  const r = await proposer(f, []);
+  assert.equal(r.source, "regle_douleur");
+  assert.ok((await c.appliquer(f, r.id, [r.indice(estRetrait)])).resultats[0].ok);
+  assert.equal(f.evenements.length, 0);
+});
+
+test("proposition écrite à la main : une analyse et une liste d'ajustements, sinon refusée", () => {
+  assert.equal(c.propositionValable({ analyse: "Bilan.", ajustements: [{ action: "garder" }] }), true);
+  for (const b of [null, [], "x", {}, { analyse: "Bilan." }, { analyse: " ", ajustements: [] }, { analyse: "Bilan.", ajustements: [null] }]) assert.equal(c.propositionValable(b), false, JSON.stringify(b));
+});
+
+parcours("proposition sans liste d'ajustements : refusée clairement", async () => {
+  for (const brut of [{}, { analyse: "x" }, { analyse: "x", ajustements: "rien" }]) {
+    await assert.rejects(c.proposer(fauxIntervals([]), { mode: "fichier", brut }), /format/);
+  }
+});
+
+test("proposition très longue : aucun ajout au-delà des limites ne reste accepté", () => {
+  const lot = Array.from({ length: 80 }, () => ajout(lundiProchain(2)));
+  assert.equal(run(ctx({ seances_prevues: [] }), lot).filter((x) => x.ok).length, 1);
+});
+
+test("proposition malformée : bloquée, jamais d'erreur ni de séance acceptée", () => {
+  assert.equal(c.appliquerGardeFous(ctx(), null).changes.length, 2);
+  const lot = [null, 12, "x", {}, { action: "ajouter" }, { action: "modifier", event_id: "abc" }, { action: "ajouter", date: null, nom: null, description: null, distance_km: NaN }];
+  assert.ok(run(ctx({ seances_prevues: [] }), lot).every((x) => !x.ok));
+  const [m] = run(ctx({ seances_prevues: [] }), [{ ...ajout(lundiProchain(2)), distance_km: -50 }]);
+  assert.ok(m.km > 0, "une distance négative ne réduit pas le volume");
+  assert.ok(trouve(run(ctx(), [modif("2", jour(3))]), estModif).ok, "identifiant écrit en texte : reconnu");
+});
+
+test("date impossible : bloquée même si elle tombe dans la période", () => {
+  const cx = ctx({ aujourdhui: "2027-02-22", horizon_fin: "2027-03-07", seances_prevues: [], semaine_courante: { semaine: "2027-02-22", km_deja_faits: 0, sorties_deja_faites: 0 } });
+  assert.match(run(cx, [ajout("2027-02-30")])[0].blocages.join(), /Date/);
+  assert.equal(run(cx, [ajout("2027-02-28")])[0].ok, true);
+});
+
+test("supprimer : le coureur voit la vraie séance, pas celle annoncée", () => {
+  const s = trouve(run(ctx(), [{ ...retrait(2, jour(9)), nom: "Autre chose" }]), estRetrait);
+  assert.deepEqual([s.nom, s.date], ["Footing", jour(3)]);
+});
+
+test("douleur : aucun ajout, même facile ; une modification ne peut qu'alléger ou repousser", () => {
+  const cx = ctx(); cx.etats.douleur_recente = { date: jour(0), blessure: 2 };
+  assert.match(trouve(run(cx, [ajout(jour(9))]), estAjout).blocages.join(), /Douleur/);
+  const ok = (date, d) => trouve(run(cx, [modif(2, date, d)]), estModif).ok;
+  assert.equal(ok(jour(3), "- 45m footing"), false, "plus longue");
+  assert.equal(ok(jour(2), "- 20m footing"), false, "plus tôt");
+  assert.equal(ok(jour(3), "- 20m footing"), true, "raccourcie");
+  assert.equal(ok(jour(4), "- 20m footing"), true, "repoussée");
+});
+
+test("une sortie déjà faite aujourd'hui : pas de deuxième séance le même jour", () => {
+  const cx = ctx({ seances_prevues: [], sorties_recentes: [{ date: jour(0), nom: "Footing", km: 5, effort_percu: null }] });
+  assert.match(run(cx, [ajout(jour(0), "- 20m footing")])[0].blocages.join(), /Deux séances/);
+});
+
+test("séance intense prévue et réalisée : compte même si la sortie a un nom neutre", () => {
+  const cx = ctx({
+    seances_prevues: [{ event_id: 5, date: jour(0), nom: "Seuil", description: SEUIL_COURT, km_estimes: 6, realisee: true, protegee: false }],
+    sorties_recentes: [{ date: jour(0), nom: "Course à pied le midi", km: 6, effort_percu: null, intensite_prevue: "dure" }],
+  });
+  const ch = run(cx, [{ ...ajout(jour(1), FARTLEK_COURT, "Fartlek"), type: "fartlek" }]);
+  assert.match(trouve(ch, estAjout).blocages.join(), /deux jours de suite/);
+});
+
+parcours("Claude en sous-processus : accents intacts, clé Intervals non transmise, arrêt immédiat sans faire tomber l'application", async () => {
+  const cp = require("node:child_process");
+  const vrai = cp.spawn;
+  const cleAvant = process.env.INTERVALS_API_KEY;
+  process.env.INTERVALS_API_KEY = "cle-fictive";
+  // Un vrai processus Node joue le rôle de Claude ; il écrit sa réponse octet par octet.
+  const faux = (script) => { cp.spawn = (bin, args, options) => vrai(process.execPath, ["-e", script], options); };
+  try {
+    faux(`process.stdin.resume(); process.stdin.on("end", async () => {
+      const r = { structured_output: { analyse: "Été à Évry : " + (process.env.INTERVALS_API_KEY ? "clé reçue" : "sans clé"), ajustements: [] } };
+      for (const o of Buffer.from(JSON.stringify(r))) { process.stdout.write(Buffer.from([o])); await new Promise((f) => setImmediate(f)); }
+    });`);
+    assert.equal((await c.proposer(fauxIntervals([]))).analyse, "Été à Évry : sans clé");
+    faux("process.exit(1)");
+    // assez de données pour que l'écriture échoue quand le programme s'arrête sans rien lire
+    const f = fauxIntervals([seance(1, jour(1), "Footing", "x".repeat(3e6))]);
+    await assert.rejects(c.proposer(f), /Claude Code a échoué/);
+  } finally {
+    cp.spawn = vrai;
+    if (cleAvant === undefined) delete process.env.INTERVALS_API_KEY; else process.env.INTERVALS_API_KEY = cleAvant;
+  }
+});
+
+// Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine
+(async () => {
+  const depart = new Date(2026, 11, 14); // un lundi
+  for (let k = 0; k < 7; k++) {
+    BASE = new Date(depart.getFullYear(), depart.getMonth(), depart.getDate() + k);
+    for (const [nom, fn] of tests) {
+      try { await fn(); n++; } catch (e) { console.error(`ÉCHEC (${iso(BASE)}) - ${nom}`); throw e; }
+    }
+  }
+  for (const [nom] of tests) console.log("ok -", nom);
+  console.log(`\n${tests.length} tests × 7 jours de la semaine = ${n} vérifications réussies.`);
+})();

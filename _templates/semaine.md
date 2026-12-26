@@ -11,7 +11,7 @@ tags: [{mot-cle, autre-mot-cle}]
 
 # {Semaine type à N sorties} - ce qu'en dit la recherche
 
-{Si programmable : « Le coach peut proposer cette semaine : elle respecte toutes ses règles. » Sinon : « Une semaine de référence : les règles du coach plafonnent aujourd'hui à N sorties, il ne la proposera pas. »}
+{Si programmable : « Le coach peut proposer cette semaine : elle respecte toutes ses règles. » Sinon : « Une semaine de référence : les règles du coach plafonnent aujourd'hui la semaine à 3 sorties, il ne la proposera pas. »}
 
 ## Ce que montrent les études
 - {un résultat, chiffré, avec son lien}

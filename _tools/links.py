@@ -34,6 +34,8 @@ except Exception:
     pass
 
 SKIP = {"node_modules", "_archive", "_templates", "raw"}
+# Ajout Coach Marathon : dossier privé, jamais versionné. Absent d'une copie neuve du dépôt : ce n'est pas un lien cassé.
+PRIVATE = "coach-ia/"
 LINK = re.compile(r"\[[^\]]*\]\((<[^>]+>|[^)\s]+)\)")
 TICK = re.compile(r"`([^`\s]+)`")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -136,6 +138,8 @@ def main():
                 for m in TICK.finditer(line):
                     p = m.group(1)
                     if not looks_like_path(p):
+                        continue
+                    if p.startswith(PRIVATE) and not (root / PRIVATE).is_dir():
                         continue
                     checked += 1
                     hits = [(f.parent / p).resolve(), (root / p).resolve()]

@@ -17,7 +17,7 @@ La façon classique d'organiser une saison : une qualité après l'autre, en all
 
 ## Les principes
 - Une base aérobie, puis le développement de la vitesse, puis le travail spécifique, puis l'affûtage : toutes les grandes méthodes convergent vers ce schéma (voir [Lydiard](lydiard.md) et [Canova](canova.md)).
-- Des cycles de 3 semaines de charge pour 1 d'allègement (ou 2 pour 1 si la récupération est lente).
+- Des cycles de 3 semaines de charge pour 1 d'allègement (ou 2 pour 1 si la récupération est lente) ; pour le volume de la semaine d'après, voir [semaine allégée](semaine_allegee.md).
 
 ## Ce que montrent les études
 - Chez 30 coureurs loisirs, les groupes qui périodisaient ont plus progressé que le groupe non périodisé, sans vainqueur entre linéaire et inversé (Bradbury 2020).

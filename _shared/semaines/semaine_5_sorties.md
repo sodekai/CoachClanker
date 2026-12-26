@@ -44,11 +44,12 @@ La semaine à 4 sorties ([semaine_4_sorties](semaine_4_sorties.md)), plus une so
 
 ## Semaine allégée
 - Toutes les 3 à 4 semaines, environ 80 % du volume de la semaine précédente : la sortie moyenne redevient un footing ordinaire et la sortie longue raccourcit, ou l'on supprime un footing court (déduction).
+- La semaine d'après : au plus le volume d'avant l'allègement, sans rien ajouter (voir [semaine allégée](../methodes/semaine_allegee.md)).
 
 ## Ce qui ne change pas
 - Au plus 2 séances dures par semaine, jamais deux jours de suite : la sortie moyenne n'en est pas une, elle reste facile. Si elle devient soutenue, elle compte comme une qualité.
 - L'autre sport devient facultatif ; s'il est intense, il remplace un footing court au lieu de s'y ajouter (déduction).
-- Volume au plus +10 % par semaine ; aucune sortie plus longue de 10 % que la plus longue des 30 derniers jours, ni de plus de 3 h.
+- Volume au plus +10 % par semaine, sauf au retour d'une semaine allégée ; aucune sortie plus longue de 10 % que la plus longue des 30 derniers jours, ni de plus de 3 h.
 - En affûtage, on garde les 5 sorties et on raccourcit chacune (voir [affûtage](../seances/affutage.md)).
 
 ## Sources

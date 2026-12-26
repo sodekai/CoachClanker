@@ -12,14 +12,14 @@
       <span class="logo">🏃</span>
       <div>
         <h1>Coach Marathon</h1>
-        <p class="goal">Objectif à définir dans « Ma fiche »</p>
+        <p class="goal" id="goal">Objectif à définir dans « Ma fiche »</p>
       </div>
     </div>
     <button id="refresh" class="ghost" title="Recharger les données">↻ Actualiser</button>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="dashboard">Tableau de bord</button>
+  <nav class="tabs" aria-label="Rubriques">
+    <button class="tab active" aria-current="page" data-tab="dashboard">Tableau de bord</button>
     <button class="tab" data-tab="workouts">Séances</button>
     <button class="tab" data-tab="feel">Ressenti</button>
     <button class="tab" data-tab="progress">Progression</button>
@@ -28,8 +28,8 @@
     <button class="tab" data-tab="fiche">Ma fiche</button>
   </nav>
 
-  <div id="alert-zone"></div>
-  <div id="status" class="status" hidden></div>
+  <div id="alert-zone" aria-live="polite"></div>
+  <div id="status" class="status" role="status" hidden></div>
 
   <main>
     <!-- TABLEAU DE BORD -->
@@ -135,19 +135,20 @@
     <!-- PROGRESSION -->
     <section id="progress" class="panel">
       <div class="card">
-        <h2>Volume hebdomadaire (16 semaines)</h2>
-        <p class="muted">Repère : ne pas augmenter de plus de 10 % d'une semaine à l'autre.</p>
+        <h2>Volume hebdomadaire (2 derniers mois)</h2>
+        <p class="muted">Repère : pas plus de 10 % de hausse d'une semaine à l'autre ; après une semaine allégée, retour au volume d'avant, pas plus.</p>
         <div id="chart-volume" class="chart"></div>
       </div>
       <div class="grid2">
         <div class="card">
-          <h2>Condition physique et fatigue (90 jours)</h2>
+          <h2>Condition physique et fatigue (2 derniers mois)</h2>
           <div id="chart-fitness" class="chart"></div>
           <p class="legend"><span class="dot ctl"></span> Condition (charge long terme) <span class="dot atl"></span> Fatigue (charge court terme)</p>
         </div>
         <div class="card">
           <h2>Allure moyenne par semaine</h2>
           <div id="chart-pace" class="chart"></div>
+          <p class="muted" id="pace-legend"></p>
         </div>
       </div>
     </section>
@@ -182,7 +183,7 @@
         <p class="muted">
           Claude prépare des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme.
           Chaque proposition est vérifiée par des règles codées en dur (douleur → repos, +10 % de volume par semaine
-          au maximum, semaine allégée, pas de séance dure si tu es fatigué, tests protégés).
+          au maximum, semaine allégée puis retour au volume d'avant, pas de séance intense ni soutenue si tu es fatigué, tests et courses protégés).
           <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Appliquer ».</b>
         </p>
         <ol class="coach-steps">
@@ -213,9 +214,9 @@
     <form method="dialog" id="rate-form">
       <h3 id="rate-title">Noter la sortie</h3>
       <label>Effort perçu (RPE)</label>
-      <div class="seg" id="rpe-seg"></div>
+      <div class="seg" id="rpe-seg" role="group" aria-label="Effort perçu, de 1 à 10"></div>
       <label>Sensation</label>
-      <div class="seg" id="feel-seg"></div>
+      <div class="seg" id="feel-seg" role="group" aria-label="Sensation"></div>
       <div class="actions">
         <button value="cancel" class="ghost">Annuler</button>
         <button value="ok" class="primary" id="rate-ok">Enregistrer</button>

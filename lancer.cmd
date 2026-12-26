@@ -10,6 +10,29 @@ if not exist ".env" (
   pause
   exit /b 1
 )
-start "" http://127.0.0.1:8787
+where node >nul 2>nul
+if errorlevel 1 (
+  echo.
+  echo Node.js est introuvable. Installe la version LTS depuis https://nodejs.org puis relance.
+  echo.
+  pause
+  exit /b 1
+)
+rem Version 20.6 ou plus : avant, node ne sait pas lire le fichier .env
+set "NODE_OK="
+for /f "tokens=1,2 delims=v." %%a in ('node -v') do (
+  if %%a GTR 20 set "NODE_OK=1"
+  if %%a EQU 20 if %%b GEQ 6 set "NODE_OK=1"
+)
+if not defined NODE_OK (
+  echo.
+  echo Ta version de Node.js est trop ancienne : il faut la 20.6 ou plus.
+  echo Installe la version LTS depuis https://nodejs.org puis relance.
+  echo.
+  pause
+  exit /b 1
+)
+rem La page est ouverte par server.js, une fois le serveur pret
+set "OUVRIR_NAVIGATEUR=1"
 node --env-file=.env server.js
 pause

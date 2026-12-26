@@ -1,6 +1,10 @@
 // Coach Marathon - interface
 // Toutes les requêtes passent par le serveur local (/api/...), qui ajoute la clé API.
 
+// Historique redemandé à Intervals.icu à chaque lancement, jamais enregistré sur le PC : les deux derniers mois,
+// soit la semaine en cours et les 8 précédentes, entières pour que le volume de chaque semaine soit juste.
+const SEMAINES_HISTORIQUE = 9;
+const debutHistorique = () => iso(addDays(monday(new Date()), -7 * (SEMAINES_HISTORIQUE - 1)));
 
 const state = {
   activities: [],
@@ -9,6 +13,8 @@ const state = {
   settings: null,
   feel: {}, // ressenti en cours d'édition
   feelOriginal: {},
+  feelComments: "", // commentaire tel que chargé
+  jour: null, // jour du dernier chargement
 };
 
 // ---------- Utilitaires ----------
@@ -38,12 +44,14 @@ function monday(d) {
 const TODAY = () => iso(new Date());
 
 function fmtDay(s, opts = { weekday: "long", day: "numeric", month: "short" }) {
-  return parseDay(s).toLocaleDateString("fr-FR", opts);
+  const d = parseDay(String(s || ""));
+  return isNaN(d) ? String(s || "date manquante") : d.toLocaleDateString("fr-FR", opts);
 }
 function fmtDur(sec) {
   if (!sec) return "–";
-  const h = Math.floor(sec / 3600);
-  const m = Math.round((sec % 3600) / 60);
+  const total = Math.round(sec / 60); // arrondi d'abord : sinon 59 min 50 s donnerait « 60 min », et 1 h 59 min 50 s « 1h60 »
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   return h ? `${h}h${String(m).padStart(2, "0")}` : `${m} min`;
 }
 function fmtPace(secPerKm) {
@@ -55,16 +63,23 @@ function fmtPace(secPerKm) {
 }
 const km = (m) => (m ? (m / 1000).toFixed(1).replace(".", ",") : "0");
 const isRun = (a) => /run/i.test(a.type || "");
+const estCourse = (e) => /run/i.test(e.type || "Run"); // séance prévue : même règle que coach.js
 
 async function api(method, path, body) {
-  const res = await fetch(path, {
-    method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    // Connexion coupée : impossible de savoir si la demande a eu le temps d'être traitée
+    throw Object.assign(new Error("l'application ne répond plus. Vérifie que sa fenêtre noire est toujours ouverte, sinon relance-la."), { coupure: true });
+  }
   let data = null;
   try { data = await res.json(); } catch { /* vide */ }
-  if (!res.ok) throw new Error((data && (data.error || data.message)) || `Erreur ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error((data && (data.error || data.message)) || `Erreur ${res.status}`), { code: res.status });
   return data;
 }
 
@@ -80,24 +95,30 @@ function status(msg, kind = "") {
 
 // ---------- Chargement des données ----------
 
-async function loadAll() {
-  status("Chargement des données Intervals.icu…");
+// discret : après une action, pour que le résultat de l'action reste affiché. Renvoie false si le chargement échoue.
+async function loadAll({ discret = false } = {}) {
+  if (!discret) status("Chargement des données Intervals.icu…");
   const today = new Date();
   try {
     const [activities, events, wellness, settings] = await Promise.all([
-      api("GET", `/api/activities?oldest=${iso(addDays(monday(today), -7 * 16))}&newest=${iso(today)}`),
+      api("GET", `/api/activities?oldest=${debutHistorique()}&newest=${iso(today)}`),
       api("GET", `/api/events?oldest=${iso(addDays(today, -7))}&newest=${iso(addDays(today, 35))}`),
-      api("GET", `/api/wellness?oldest=${iso(addDays(today, -90))}&newest=${iso(today)}`),
+      api("GET", `/api/wellness?oldest=${debutHistorique()}&newest=${iso(today)}`),
       api("GET", "/api/sport-settings").catch(() => null),
     ]);
     state.activities = (activities || []).sort((a, b) => (a.start_date_local < b.start_date_local ? 1 : -1));
     state.events = (events || []).filter((e) => e.category === "WORKOUT").sort((a, b) => (a.start_date_local > b.start_date_local ? 1 : -1));
     state.wellness = (wellness || []).sort((a, b) => (a.id > b.id ? 1 : -1));
     state.settings = settings;
+    state.jour = iso(today);
     renderAll();
-    $("#status").hidden = true;
+    if (!discret) $("#status").hidden = true;
+    return true;
   } catch (e) {
-    status("Impossible de charger les données : " + e.message, "error");
+    status(discret
+      ? `${$("#status").hidden ? "" : $("#status").textContent + " Mais "}l'affichage n'a pas pu être mis à jour (${e.message}) : clique sur « Actualiser ».`
+      : "Impossible de charger les données : " + e.message, "error");
+    return false;
   }
 }
 
@@ -108,7 +129,26 @@ function renderAll() {
   renderRateList();
   renderProgress();
   renderSettings();
-  loadFeelForm($("#feel-date").value);
+  majDateRessenti();
+  if (!feelModifie()) loadFeelForm($("#feel-date").value); // une saisie en cours n'est jamais effacée
+}
+
+// ---------- Objectif ----------
+// Celui de la fiche coureur, comme pour le coach ; sinon le texte écrit dans la page, qui invite à le remplir.
+
+const objectif = () => (fiche && fiche.objectif) || null;
+const allureVisee = () => (objectif() ? objectif().allure_s : null); // null : course ou temps visé pas encore donnés
+const SANS_OBJECTIF = $("#goal").textContent;
+
+function renderObjectif() {
+  const o = objectif();
+  $("#goal").textContent = !o ? SANS_OBJECTIF : [
+    o.course,
+    o.date && fmtDay(o.date, { month: "short", year: "numeric" }),
+    o.temps && `objectif ${o.temps.replace(":", "h")}${o.allure_s ? ` (${fmtPace(o.allure_s)})` : ""}`,
+  ].filter(Boolean).join(" · ");
+  renderProgress();
+  renderVma();
 }
 
 // ---------- Règle de sécurité : douleur ----------
@@ -117,8 +157,12 @@ const INJURY_LABELS = ["Aucune", "Tiraillement", "Mal", "Blessé"];
 
 function recentPain() {
   const since = iso(addDays(new Date(), -2));
+  // Le signalement le plus grave des 3 jours (à égalité, le plus récent) : des courbatures ne masquent pas une blessure.
+  // douleur_commentaire vient du serveur, qui lit le commentaire avec la règle du coach.
+  const gravite = (w) => ((w.injury || 0) >= 2 ? w.injury : (w.soreness || 0) >= 3 ? 1 : 0);
   return state.wellness
-    .filter((w) => w.id >= since && ((w.injury || 0) >= 2 || (w.soreness || 0) >= 3))
+    .filter((w) => w.id >= since && (gravite(w) || w.douleur_commentaire))
+    .sort((a, b) => gravite(a) - gravite(b))
     .pop();
 }
 
@@ -127,13 +171,16 @@ function renderAlert() {
   const zone = $("#alert-zone");
   if (!w) { zone.innerHTML = ""; return; }
   const severe = (w.injury || 0) >= 3;
-  const what = (w.injury || 0) >= 2 ? `blessure : ${INJURY_LABELS[w.injury - 1].toLowerCase()}` : "douleurs musculaires fortes";
+  const commentaire = (w.injury || 0) < 2 && (w.soreness || 0) < 3;
+  const what = (w.injury || 0) >= 2 ? `blessure : ${INJURY_LABELS[w.injury - 1].toLowerCase()}`
+    : commentaire ? `d'après ton commentaire : « ${String(w.comments).slice(0, 80)} »` : "douleurs musculaires fortes";
   zone.innerHTML = `<div class="alert">
     <b>⚠️ Douleur signalée le ${esc(fmtDay(w.id, { day: "numeric", month: "long" }))} (${esc(what)})</b>
     ${severe
       ? "Repos recommandé. Consulte un médecin ou un kiné avant de reprendre la course."
       : "Pas de séance intense. Repos ou footing très léger uniquement s'il est totalement indolore. Si la douleur persiste ou s'aggrave, consulte un médecin ou un kiné."}
     Les séances prévues ces prochains jours sont à alléger ou à remplacer par du repos.
+    ${commentaire ? "Si ton commentaire ne parlait pas d'une douleur, reformule-le dans l'onglet Ressenti." : ""}
   </div>`;
 }
 
@@ -146,7 +193,9 @@ function weekStats(mondayDate) {
   const dist = runs.reduce((s, a) => s + (a.distance || 0), 0);
   const time = runs.reduce((s, a) => s + (a.moving_time || 0), 0);
   const load = runs.reduce((s, a) => s + (a.icu_training_load || 0), 0);
-  return { runs, dist, time, load, start, end };
+  // Allure : sans les sorties sans distance (tapis), dont le temps fausserait la moyenne
+  const pace = dist ? runs.reduce((s, a) => s + (a.distance ? a.moving_time || 0 : 0), 0) / (dist / 1000) : null;
+  return { runs, dist, time, load, pace, start, end };
 }
 
 function latestFitness() {
@@ -160,7 +209,7 @@ function renderDashboard() {
   const prev = weekStats(addDays(mon, -7));
   const plannedThisWeek = state.events.filter((e) => {
     const d = e.start_date_local.slice(0, 10);
-    return d >= cur.start && d <= cur.end;
+    return estCourse(e) && d >= cur.start && d <= cur.end;
   });
   const delta = prev.dist ? Math.round(((cur.dist - prev.dist) / prev.dist) * 100) : null;
   $("#week-card").innerHTML = `
@@ -174,7 +223,7 @@ function renderDashboard() {
 
   const f = latestFitness();
   if (f) {
-    const form = Math.round(f.ctl - f.atl);
+    const form = Math.round(f.ctl) - Math.round(f.atl); // même calcul que coach.js : sous -20, seulement du facile
     const formTxt = form < -20 ? "fatigue élevée : prudence" : form < -10 ? "en charge" : form <= 5 ? "équilibré" : "frais";
     $("#form-card").innerHTML = `
       <h2>Forme</h2>
@@ -189,7 +238,7 @@ function renderDashboard() {
   }
 
   const todayW = state.wellness.find((w) => w.id === TODAY());
-  const filled = todayW && ["fatigue", "soreness", "mood", "motivation", "injury", "sleepQuality"].some((k) => todayW[k]);
+  const filled = todayW && (todayW.comments || SCALES.some((s) => todayW[s.key]));
   const todayEv = state.events.filter((e) => e.start_date_local.slice(0, 10) === TODAY());
   $("#today-card").innerHTML = `
     <h2>Aujourd'hui</h2>
@@ -233,7 +282,7 @@ function eventItem(e, withButtons = false) {
       <div class="meta">${dur ? fmtDur(dur) : ""}${dist ? ` · ${km(dist)} km` : ""}${e.icu_training_load ? ` · charge ${Math.round(e.icu_training_load)}` : ""}</div>
     </div>
     ${withButtons && !done ? `<div class="btns">
-      <button class="ghost small" data-edit="${e.id}">Modifier</button>
+      ${estCourse(e) ? `<button class="ghost small" data-edit="${e.id}">Modifier</button>` : "" /* recréée en course à pied sinon */}
       <button class="ghost small danger" data-del="${e.id}">Supprimer</button>
     </div>` : ""}
   </div>`;
@@ -321,17 +370,22 @@ async function submitWorkout(ev) {
   )) return;
   const btn = $("#wk-submit");
   btn.disabled = true;
+  let ancienne = ""; // pourquoi l'ancienne version n'a pas pu être supprimée
   try {
     // Modification = on crée la nouvelle version, puis on supprime l'ancienne,
     // pour que la montre reçoive bien la nouvelle séance.
     const created = await api("POST", "/api/events", body);
-    if (editId) await api("DELETE", `/api/events/${editId}`);
+    if (editId) {
+      try { await api("DELETE", `/api/events/${editId}`); } catch (e) { if (e.code !== 404) ancienne = e.message; }
+    }
     const dur = eventDuration(created || {});
-    status(`Séance « ${body.name} » ${editId ? "modifiée" : "créée"}${dur ? ` (${fmtDur(dur)})` : ""}.`, "ok");
+    if (ancienne) status(`La nouvelle version de « ${body.name} » est créée, mais l'ancienne n'a pas pu être supprimée (${ancienne}). Les deux sont peut-être dans ton calendrier : supprime l'ancienne dans la liste.`, "error");
+    else status(`Séance « ${body.name} » ${editId ? "modifiée" : "créée"}${dur ? ` (${fmtDur(dur)})` : ""}.`, "ok");
     resetWorkoutForm();
-    await loadAll();
+    perimerCoach();
+    await loadAll({ discret: true });
   } catch (e) {
-    status("Échec : " + e.message, "error");
+    status("Échec : " + e.message + (e.coupure ? " La séance a pu être créée quand même : regarde la liste avant de recommencer." : ""), "error");
   } finally {
     btn.disabled = false;
   }
@@ -357,7 +411,9 @@ async function deleteEvent(id) {
   try {
     await api("DELETE", `/api/events/${id}`);
     status("Séance supprimée.", "ok");
-    await loadAll();
+    if ($("#wk-edit-id").value === String(id)) resetWorkoutForm();
+    perimerCoach();
+    await loadAll({ discret: true });
   } catch (err) {
     status("Échec de la suppression : " + err.message, "error");
   }
@@ -377,10 +433,30 @@ const SCALES = [
 
 function renderScales() {
   $("#feel-scales").innerHTML = SCALES.map(
-    (s) => `<div class="scale"><div class="name">${s.name}</div><div class="seg">${s.labels
-      .map((l, i) => `<button type="button" class="lvl${i + 1} ${state.feel[s.key] === i + 1 ? "on" : ""}" data-scale="${s.key}" data-val="${i + 1}">${l}</button>`)
+    (s) => `<div class="scale"><div class="name">${s.name}</div><div class="seg" role="group" aria-label="${s.name}">${s.labels
+      .map((l, i) => `<button type="button" class="lvl${i + 1} ${state.feel[s.key] === i + 1 ? "on" : ""}" aria-pressed="${state.feel[s.key] === i + 1}" data-scale="${s.key}" data-val="${i + 1}">${l}</button>`)
       .join("")}</div></div>`
   ).join("");
+}
+
+// Redessiner des boutons fait perdre la position au clavier : on la remet sur le bouton choisi
+function garderFocus(selecteur, dessiner) {
+  dessiner();
+  $(selecteur)?.focus({ preventScroll: true });
+}
+
+function feelModifie() {
+  return $("#feel-comments").value !== state.feelComments || SCALES.some((s) => state.feel[s.key] !== state.feelOriginal[s.key]);
+}
+
+// Application restée ouverte la nuit : le jour proposé suit la date du jour, sauf si une saisie est en cours
+function majDateRessenti() {
+  const el = $("#feel-date");
+  const jour = TODAY();
+  if (el.max === jour) return;
+  if ((!el.max || el.value === el.max) && !feelModifie()) el.value = jour;
+  el.max = jour;
+  el.min = debutHistorique(); // plus loin, les valeurs déjà enregistrées ne sont pas chargées
 }
 
 function loadFeelForm(date) {
@@ -389,6 +465,7 @@ function loadFeelForm(date) {
   for (const s of SCALES) if (w[s.key]) state.feel[s.key] = w[s.key];
   state.feelOriginal = { ...state.feel };
   $("#feel-comments").value = w.comments || "";
+  state.feelComments = $("#feel-comments").value;
   renderScales();
 }
 
@@ -400,14 +477,20 @@ async function submitFeel(ev) {
     if (state.feel[s.key]) body[s.key] = state.feel[s.key];
     else if (state.feelOriginal[s.key]) body[s.key] = -1; // effacer
   }
-  body.comments = $("#feel-comments").value;
+  const feel = { ...state.feel };
+  const comments = $("#feel-comments").value;
+  if (comments !== state.feelComments) body.comments = comments; // sinon un commentaire pas encore chargé serait effacé
+  if (!Object.keys(body).length) return status("Rien à enregistrer : choisis au moins une réponse.", "error");
   try {
     await api("PUT", `/api/wellness/${date}`, body);
-    const pain = (state.feel.injury || 0) >= 2 || (state.feel.soreness || 0) >= 3;
+    state.feelOriginal = feel;
+    state.feelComments = comments;
+    perimerCoach();
+    const pain = (feel.injury || 0) >= 2 || (feel.soreness || 0) >= 3;
     status(pain
       ? "Ressenti enregistré. Douleur signalée : repos recommandé, et consultation si elle persiste. Pas de séance intense."
       : "Ressenti enregistré dans Intervals.icu.", pain ? "error" : "ok");
-    await loadAll();
+    await loadAll({ discret: true });
   } catch (e) {
     status("Échec de l'enregistrement : " + e.message, "error");
   }
@@ -431,19 +514,20 @@ function openRate(id) {
 }
 function drawRate() {
   $("#rpe-seg").innerHTML = Array.from({ length: 10 }, (_, i) =>
-    `<button type="button" class="${rating.rpe === i + 1 ? "on" : ""}" data-rpe="${i + 1}">${i + 1}</button>`).join("");
+    `<button type="button" class="${rating.rpe === i + 1 ? "on" : ""}" aria-pressed="${rating.rpe === i + 1}" data-rpe="${i + 1}">${i + 1}</button>`).join("");
   $("#feel-seg").innerHTML = FEEL_LABELS.map((l, i) =>
-    `<button type="button" class="${rating.feel === i + 1 ? "on" : ""}" data-feelv="${i + 1}">${l}</button>`).join("");
+    `<button type="button" class="${rating.feel === i + 1 ? "on" : ""}" aria-pressed="${rating.feel === i + 1}" data-feelv="${i + 1}">${l}</button>`).join("");
 }
 async function saveRate() {
   const body = {};
   if (rating.rpe) body.icu_rpe = rating.rpe;
   if (rating.feel) body.feel = rating.feel;
-  if (!Object.keys(body).length) return;
+  if (!Object.keys(body).length) return status("Rien à enregistrer : choisis un effort ou une sensation.", "error");
   try {
     await api("PUT", `/api/activity/${rating.id}`, body);
     status("Sortie notée.", "ok");
-    await loadAll();
+    perimerCoach();
+    await loadAll({ discret: true });
   } catch (e) {
     status("Échec : " + e.message, "error");
   }
@@ -454,7 +538,7 @@ async function saveRate() {
 function renderProgress() {
   const mon = monday(new Date());
   const weeks = [];
-  for (let i = 15; i >= 0; i--) weeks.push(weekStats(addDays(mon, -7 * i)));
+  for (let i = SEMAINES_HISTORIQUE - 1; i >= 0; i--) weeks.push(weekStats(addDays(mon, -7 * i)));
 
   // Volume hebdo
   const W = 720, H = 220, P = 28;
@@ -464,8 +548,13 @@ function renderProgress() {
   weeks.forEach((w, i) => {
     const v = w.dist / 1000;
     const h = (v / maxKm) * (H - P * 2);
-    const prev = i > 0 ? weeks[i - 1].dist / 1000 : 0;
-    const jump = prev > 0 && v > prev * 1.1;
+    // Revenir au volume d'avant une semaine allégée n'est pas une hausse (km arrondis, comme affichés). Comme pour le coach, ce
+    // n'est vrai ni après une semaine creuse (moins de 70 % de la moyenne des 4 dernières), ni pour revenir à un pic isolé.
+    const quatre = weeks.slice(Math.max(0, i - 4), i).map((s) => s.dist / 1000);
+    const [prev = 0, avant = 0, ...plusAnciennes] = [...quatre].reverse();
+    const creuse = prev < (0.7 * quatre.reduce((a, b) => a + b, 0)) / quatre.length;
+    const niveau = creuse ? 0 : plusAnciennes.length ? Math.min(avant, 1.1 * Math.max(...plusAnciennes)) : avant;
+    const jump = prev > 0 && v > prev * 1.1 && Math.round(v) > Math.round(niveau);
     const x = P + i * bw + 4;
     bars += `<rect x="${x}" y="${H - P - h}" width="${bw - 8}" height="${h}" rx="3" fill="${jump ? "#d97706" : "#c2410c"}" opacity="${i === weeks.length - 1 ? 0.55 : 1}"><title>${km(w.dist)} km</title></rect>`;
     if (v > 0) bars += `<text x="${x + (bw - 8) / 2}" y="${H - P - h - 4}" text-anchor="middle">${Math.round(v)}</text>`;
@@ -473,7 +562,7 @@ function renderProgress() {
   });
   $("#chart-volume").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Volume hebdomadaire">${bars}
     <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#e5e2dc"/></svg>
-    <p class="legend"><span class="dot" style="background:#d97706"></span> hausse de plus de 10 % par rapport à la semaine précédente · semaine en cours en clair</p>`;
+    <p class="legend"><span class="dot" style="background:#d97706"></span> hausse de plus de 10 % par rapport à la semaine précédente (sauf retour au volume d'avant une semaine allégée) · semaine en cours en clair</p>`;
 
   // Condition / fatigue
   const pts = state.wellness.filter((w) => w.ctl != null && w.id <= TODAY());
@@ -482,7 +571,7 @@ function renderProgress() {
     const xs = (i) => P + (i / (pts.length - 1)) * (W - P * 2);
     const ys = (v) => H - P - (v / maxY) * (H - P * 2);
     const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${pts.map((p, i) => `${xs(i).toFixed(1)},${ys(p[k] || 0).toFixed(1)}`).join(" ")}"/>`;
-    $("#chart-fitness").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+    $("#chart-fitness").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Condition et fatigue sur les deux derniers mois">
       <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#e5e2dc"/>
       ${line("atl", "#db2777")}${line("ctl", "#2563eb")}
       <text x="${P}" y="${H - 8}">${esc(fmtDay(pts[0].id, { day: "numeric", month: "short" }))}</text>
@@ -493,16 +582,20 @@ function renderProgress() {
   }
 
   // Allure moyenne hebdo
-  const pw = weeks.map((w) => (w.dist > 0 ? w.time / (w.dist / 1000) : null));
+  const pw = weeks.map((w) => w.pace);
   const valid = pw.filter(Boolean);
+  const visee = allureVisee();
+  $("#pace-legend").textContent = visee ? `Ligne pointillée : allure visée le jour de la course (${fmtPace(visee)}).` : "";
   if (valid.length > 1) {
-    const lo = Math.min(...valid) - 15;
-    const hi = Math.max(...valid) + 15;
+    const lo = Math.min(...valid, visee || Infinity) - 15;
+    const hi = Math.max(...valid, visee || 0) + 15;
     const xs = (i) => P + 20 + (i / (pw.length - 1)) * (W - P * 2 - 20);
     const ys = (v) => P + ((v - lo) / (hi - lo)) * (H - P * 2); // plus rapide = plus haut
     const dots = pw.map((v, i) => (v ? `<circle cx="${xs(i)}" cy="${ys(v)}" r="4" fill="#c2410c"><title>${fmtPace(v)}</title></circle>` : "")).join("");
     const path = pw.map((v, i) => (v ? `${xs(i).toFixed(1)},${ys(v).toFixed(1)}` : null)).filter(Boolean).join(" ");
-    $("#chart-pace").innerHTML = `<svg viewBox="0 0 ${W} ${H}">
+    $("#chart-pace").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Allure moyenne par semaine">
+      ${visee ? `<line x1="${P}" x2="${W - P}" y1="${ys(visee)}" y2="${ys(visee)}" stroke="#15803d" stroke-dasharray="6 5"/>
+      <text x="${W - P}" y="${ys(visee) - 5}" text-anchor="end" style="fill:#15803d">${fmtPace(visee).replace("/km", "")}</text>` : ""}
       <polyline fill="none" stroke="#c2410c" stroke-width="2" points="${path}"/>${dots}
       <text x="${P}" y="${P}">${fmtPace(lo)}</text><text x="${P}" y="${H - P}">${fmtPace(hi)}</text></svg>`;
   } else {
@@ -525,27 +618,34 @@ function renderSettings() {
     <tr><td>FC seuil</td><td>${s.lthr || "–"}</td></tr>
   </table>
   ${tp ? "" : `<div class="warn">Sans allure seuil, les cibles d'allure n'arrivent pas sur ta montre. Fais le test VMA puis enregistre le résultat ci-contre.</div>`}
-  <p class="muted">La FC max de 200 est peut-être une valeur par défaut : si elle est fausse, toutes tes zones de FC le sont aussi.</p>`;
+  ${s.max_hr === 200 ? `<p class="muted">La FC max de 200 est peut-être une valeur par défaut : si elle est fausse, toutes tes zones de FC le sont aussi.</p>` : ""}`;
   renderVma();
 }
 
 function renderVma() {
   const d = Number($("#vma-dist").value);
-  if (!d || d < 600) {
-    $("#vma-result").innerHTML = `<p class="muted">Saisis ta distance pour calculer ta VMA et tes allures.</p>`;
+  if (!d || d < 600 || d > 2600) { // mêmes bornes que le champ
+    $("#vma-result").innerHTML = `<p class="muted">${d ? "La distance doit être entre 600 et 2600 mètres." : "Saisis ta distance pour calculer ta VMA et tes allures."}</p>`;
     return;
   }
   const vma = d / 100; // km/h
   const pace = (pct) => 3600 / (vma * pct);
   const thresholdMs = (vma * 0.85) / 3.6;
+  const visee = allureVisee();
+  const viseePct = visee ? Math.round((3600 / visee / vma) * 100) : 0;
+  const marathon = objectif() && objectif().distance === "marathon"; // 80 % de VMA : un repère pour le marathon seulement
   $("#vma-result").innerHTML = `
     <p><span class="big">${vma.toFixed(1).replace(".", ",")} km/h</span> <span class="sub">de VMA</span></p>
     <table class="paces">
-      <tr><td>Footing / endurance (65-75 % VMA)</td><td>${fmtPace(pace(0.75))} à ${fmtPace(pace(0.65))}</td></tr>
+      <tr><td>Footing / endurance (60-70 % VMA)</td><td>${fmtPace(pace(0.7))} à ${fmtPace(pace(0.6))}</td></tr>
+      ${visee ? `<tr><td>Allure visée le jour de la course (${fmtPace(visee)})</td><td>${viseePct} % VMA</td></tr>` : ""}
       <tr><td>Seuil (≈ 85 % VMA)</td><td>${fmtPace(pace(0.85))}</td></tr>
       <tr><td>VMA (100 %)</td><td>${fmtPace(pace(1))}</td></tr>
       <tr><td>400 m à VMA</td><td>${Math.round(400 / (vma / 3.6))} s</td></tr>
     </table>
+    ${visee && marathon ? `<p class="muted">${viseePct > 80
+      ? "Ton allure marathon visée est encore exigeante par rapport à ta VMA actuelle : la préparation va servir à la rapprocher."
+      : "Ton allure marathon visée est cohérente avec ta VMA actuelle."}</p>` : ""}
     <button class="primary" id="save-threshold" data-ms="${thresholdMs.toFixed(4)}">Enregistrer l'allure seuil (${fmtPace(pace(0.85))}) dans Intervals</button>`;
 }
 
@@ -554,7 +654,8 @@ async function saveThreshold(ms) {
   try {
     await api("PUT", "/api/sport-settings", { threshold_pace: Number(ms) });
     status("Allure seuil enregistrée.", "ok");
-    await loadAll();
+    perimerCoach();
+    await loadAll({ discret: true });
   } catch (e) {
     status("Échec : " + e.message, "error");
   }
@@ -562,29 +663,51 @@ async function saveThreshold(ms) {
 
 // ---------- Coach IA ----------
 
-const coach = { prop: null };
+// perime : les données ont changé depuis le calcul ; bilan : ce que le dernier envoi a vraiment écrit
+const coach = { prop: null, occupe: false, perime: false, bilan: null };
 const ACTION_LABEL = { garder: "Garder", modifier: "Modifier", supprimer: "Supprimer", ajouter: "Ajouter" };
 
+// Une proposition vérifiée avec d'anciennes données (douleur, séances, notes) ne doit plus pouvoir être appliquée
+function perimerCoach() {
+  if (!coach.prop && !coach.occupe) return; // une analyse en cours part aussi des anciennes données
+  coach.perime = true;
+  if (!coach.occupe) renderCoach();
+}
+
+// Pendant une analyse ou un envoi, tout l'onglet attend
+function occuperCoach(oui) {
+  coach.occupe = oui;
+  $("#coach-load").disabled = $("#coach-run").disabled = oui;
+  if (oui) document.querySelectorAll(".coach-check, #coach-apply").forEach((x) => (x.disabled = true));
+}
+
+// Préparée un autre jour (ou sans date) : les étapes du coach la refuseraient, on ne coche donc rien d'avance
+const jourPreparation = (p) => (p.preparee_pour ? String(p.preparee_pour) : null) || (p.preparee_le ? iso(new Date(p.preparee_le)) : null);
+const autreJour = (p) => p.source === "conversation" && jourPreparation(p) !== p.aujourdhui;
+
 async function runCoach(mode) {
+  if (coach.occupe) return;
   const btn = mode === "claude" ? $("#coach-run") : $("#coach-load");
   const label = btn.textContent;
-  btn.disabled = true;
+  occuperCoach(true);
+  Object.assign(coach, { prop: null, perime: false, bilan: null });
   btn.textContent = mode === "claude" ? "Analyse en cours… (quelques minutes)" : "Vérification…";
   $("#coach-result").innerHTML = "";
   try {
     coach.prop = await api("POST", mode === "claude" ? "/api/coach/propose" : "/api/coach/charger", {});
+    for (const c of coach.prop.changes) c.choisi = c.action !== "garder" && c.ok && !autreJour(coach.prop);
     renderCoach();
   } catch (e) {
     $("#coach-result").innerHTML = `<div class="card" style="margin-top:16px"><div class="warn">${esc(e.message)}</div></div>`;
   } finally {
-    btn.disabled = false;
+    occuperCoach(false);
     btn.textContent = label;
   }
 }
 
 function coachChange(c) {
   const actif = c.action !== "garder";
-  const coche = actif && c.ok && !c.applique;
+  const possible = actif && c.ok && !c.applique && !coach.perime;
   const avant = c.avant && (c.action === "modifier")
     ? `<div class="meta">Avant : ${esc(fmtDay(c.avant.date))} · ${esc(c.avant.nom)} (~${String(c.avant.km).replace(".", ",")} km)</div>` : "";
   const type = SEANCE_PAR_TYPE[c.type];
@@ -593,7 +716,7 @@ function coachChange(c) {
   const blocages = c.blocages && c.blocages.length
     ? `<div class="coach-block">⛔ Bloqué par un garde-fou : ${c.blocages.map(esc).join(" ")}</div>` : "";
   return `<label class="item coach-item ${c.ok ? "" : "blocked"} ${actif ? "" : "keep"}">
-    <input type="checkbox" class="coach-check" data-index="${c.index}" ${coche ? "checked" : ""} ${actif && c.ok && !c.applique ? "" : "disabled"}>
+    <input type="checkbox" class="coach-check" data-index="${c.index}" ${possible && c.choisi ? "checked" : ""} ${possible ? "" : "disabled"}>
     <div class="grow">
       <div class="when">${esc(fmtDay(c.date))}</div>
       <div class="title"><span class="badge act-${esc(c.action)}">${ACTION_LABEL[c.action] || esc(c.action)}</span> ${esc(c.nom)}
@@ -603,6 +726,7 @@ function coachChange(c) {
       ${avant}
       <div class="meta">${esc(c.raison)}</div>
       ${desc}${blocages}
+      ${c.echec ? `<div class="coach-block">⚠️ ${esc(c.echec)}</div>` : ""}
     </div>
   </label>`;
 }
@@ -612,7 +736,7 @@ function renderCoach() {
   if (!p) return;
   const fmtSem = (s) => fmtDay(s, { day: "numeric", month: "short" });
   const semaines = p.semaines.map((w) => `<tr${w.km_apres > w.plafond_km + 0.05 ? ' class="over"' : ""}>
-      <td>Sem. du ${esc(fmtSem(w.semaine))}${w.allegee ? " (allégée)" : ""}</td>
+      <td>Sem. du ${esc(fmtSem(w.semaine))}${w.allegee ? " (allégée)" : w.reprise ? " (reprise)" : ""}</td>
       <td>${String(w.km_avant).replace(".", ",")} → <b>${String(w.km_apres).replace(".", ",")} km</b></td>
       <td>plafond ${String(w.plafond_km).replace(".", ",")} km</td>
       <td>${w.sorties} sortie${w.sorties > 1 ? "s" : ""}${w.qualite ? ` dont ${w.qualite} intense${w.qualite > 1 ? "s" : ""} ou soutenue${w.qualite > 1 ? "s" : ""}` : ""}</td></tr>`).join("");
@@ -622,42 +746,70 @@ function renderCoach() {
     <div class="card" style="margin-top:16px">
       <h2>Analyse</h2>
       ${p.preparee_le ? `<p class="muted">Proposition préparée dans la conversation le ${esc(new Date(p.preparee_le).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" }))}.</p>` : ""}
-      ${p.preparee_pour && p.preparee_pour !== p.aujourdhui ? `<div class="warn">Cette proposition a été préparée pour le ${esc(p.preparee_pour)}. Tes données ont pu changer : redemande-en une à Claude si besoin.</div>` : ""}
+      ${autreJour(p) ? `<div class="warn">Cette proposition a été préparée pour un autre jour (${esc(fmtDay(jourPreparation(p)))}). Tes données ont pu changer : redemandes-en une à Claude. Rien n'est coché d'avance.</div>` : ""}
       <p>${esc(p.analyse).replace(/\n/g, "<br>")}</p>
-      ${p.etats.fatigue_haute ? `<div class="warn">Fatigue haute détectée : les séances intenses sont bloquées.</div>` : ""}
-      ${p.etats.semaine_allegee_due ? `<div class="warn">${p.etats.semaines_sans_baisse} semaines sans baisse : cette semaine doit être allégée (80 % max).</div>` : ""}
+      ${p.etats.fatigue_haute ? `<div class="warn">Fatigue haute détectée : les séances intenses ou soutenues sont bloquées.</div>` : ""}
+      ${p.etats.semaine_allegee_due ? `<div class="warn">${p.etats.semaines_sans_baisse} semaines sans baisse : cette semaine doit être allégée (au plus 80 % de la semaine dernière).</div>` : ""}
       <table class="paces coach-weeks">${semaines}</table>
-      <p class="muted">Distances estimées par l'application à partir des déroulés (allure de calcul ${esc(p.etats.allure_calcul_km)}).</p>
+      <p class="muted">Distances estimées par l'application à partir des déroulés (allure de calcul ${esc(p.etats.allure_calcul_km)}), si tu appliques toutes les propositions non bloquées.</p>
     </div>
     <div class="card" style="margin-top:16px">
       <h2>Propositions</h2>
       ${p.changes.length ? p.changes.map(coachChange).join("") : `<p class="empty">Aucune séance prévue sur les 14 prochains jours et rien à ajouter.</p>`}
+      ${coach.perime ? `<div class="warn">Tes données ont changé depuis le calcul de cette proposition : recharge-la avant d'appliquer autre chose.</div>` : ""}
+      ${bilanCoach()}
       <div class="actions">
-        <button type="button" class="primary" id="coach-apply" ${nbActions ? "" : "disabled"}>Appliquer la sélection</button>
+        <button type="button" class="primary" id="coach-apply" ${nbActions && !coach.perime ? "" : "disabled"}>Appliquer la sélection</button>
         <span class="muted">Les séances modifiées sont recréées dans Intervals.icu, puis envoyées à ta montre (7 prochains jours).</span>
       </div>
     </div>`;
 }
 
+const ligneCoach = (c) => `${ACTION_LABEL[c.action]} : ${c.nom} (${fmtDay(c.date)})`;
+
+// Ce qui a été réellement écrit, à côté du bouton (le message du haut de page n'est pas visible d'ici)
+function bilanCoach() {
+  const b = coach.bilan;
+  if (!b) return "";
+  const liste = (titre, lignes) => (lignes.length ? `<b>${titre}</b><ul>${lignes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "");
+  return `<div class="coach-bilan ${b.message || b.rates.length ? "warn" : ""}" role="status">${b.message ? esc(b.message) : ""}
+    ${liste("Écrit dans ton calendrier :", b.faits.map(ligneCoach))}
+    ${liste("Pas terminé :", b.rates.map((c) => c.echec))}</div>`;
+}
+
 async function applyCoach() {
   const p = coach.prop;
-  const indices = [...document.querySelectorAll(".coach-check:checked")].map((c) => Number(c.dataset.index));
+  if (!p || coach.occupe) return;
+  if (p.aujourdhui !== TODAY()) return perimerCoach(); // page restée ouverte depuis la veille
+  const indices = p.changes.filter((c) => c.choisi && c.ok && !c.applique).map((c) => c.index);
   if (!indices.length) return status("Rien de coché.", "error");
-  const lignes = indices.map((i) => p.changes[i]).map((c) => `• ${ACTION_LABEL[c.action]} : ${c.nom} (${c.date})`).join("\n");
+  const lignes = indices.map((i) => `• ${ligneCoach(p.changes[i])}`).join("\n");
   if (!confirm(`Appliquer ces ${indices.length} changement(s) dans Intervals.icu ?\n\n${lignes}`)) return;
   const btn = $("#coach-apply");
-  btn.disabled = true;
+  occuperCoach(true);
+  btn.textContent = "Envoi en cours…";
+  const bilan = { faits: [], rates: [], message: "" };
   try {
     const r = await api("POST", "/api/coach/apply", { id: p.id, indices });
-    const erreurs = r.resultats.filter((x) => !x.ok);
-    for (const x of r.resultats) if (x.ok) p.changes[x.index].applique = true;
-    renderCoach();
-    if (erreurs.length) status(`${erreurs.length} changement(s) en échec : ${erreurs.map((x) => x.erreur).join(" ; ")}`, "error");
-    else status(`${r.resultats.length} changement(s) appliqué(s).`, "ok");
-    loadAll();
+    // Le serveur a relu le calendrier après un échec : son message dit où on en est, et réessayer ne crée pas de doublon
+    for (const x of r.resultats) {
+      const c = p.changes[x.index];
+      Object.assign(c, x.ok ? { applique: true, echec: "" } : { echec: x.erreur });
+      (x.ok ? bilan.faits : bilan.rates).push(c);
+    }
+    const n = bilan.rates.length;
+    status(n ? `${n} changement(s) pas terminé(s) : le détail est dans l'onglet Coach IA.` : `${bilan.faits.length} changement(s) appliqué(s).`, n ? "error" : "ok");
+    await loadAll({ discret: true });
   } catch (e) {
-    status(e.message, "error");
-    btn.disabled = false;
+    if (!e.code) { // pas de refus clair du serveur : l'envoi a pu commencer
+      coach.perime = true;
+      bilan.message = "Réponse perdue pendant l'envoi : une partie des changements a pu être faite. Regarde l'onglet Séances, puis recharge la proposition.";
+    } else bilan.message = (/rien n'a été modifié|déjà en cours/i.test(e.message) ? "" : "Rien n'a été modifié dans ton calendrier. ") + e.message;
+    status(bilan.message, "error");
+  } finally {
+    coach.bilan = bilan;
+    occuperCoach(false);
+    renderCoach();
   }
 }
 
@@ -675,8 +827,10 @@ async function loadFiche() {
   try {
     fiche = await api("GET", "/api/fiche");
     renderFiche();
+    return true;
   } catch (e) {
     $("#fiche-vue").innerHTML = `<div class="warn">Impossible de lire la fiche : ${esc(e.message)}</div>`;
+    return false;
   }
 }
 
@@ -716,6 +870,7 @@ function renderFicheBanner() {
 function renderFiche() {
   renderFicheBanner();
   renderFicheVue();
+  renderObjectif();
 }
 
 // ----- Consultation : ce qui est rempli -----
@@ -791,8 +946,9 @@ function renderVueQuestion(q, manque) {
 
 // ----- Parcours guidé : une question par écran -----
 
-function ouvrirParcours(n) {
-  if (!fiche) return;
+async function ouvrirParcours(n) {
+  // Relue d'abord : Claude a pu y écrire depuis, et le parcours renvoie toutes les réponses
+  if (!(await loadFiche())) return showTab("fiche");
   const qs = fiche.questions;
   parcours.brouillon = clone(fiche.reponses);
   parcours.erreur = "";
@@ -802,13 +958,21 @@ function ouvrirParcours(n) {
   parcours.ecran = !n && !Object.keys(fiche.reponses).length ? "intro" : "question";
   $("#parcours").hidden = false;
   document.body.classList.add("parcours-ouvert");
+  fondInerte(true);
   renderParcours();
 }
 
+// Derrière le plein écran, rien ne doit être atteint au clavier
+const fondInerte = (oui) => document.querySelectorAll("body > header, body > nav, body > main").forEach((x) => (x.inert = oui));
+
 async function fermerParcours() {
-  if (parcours.ecran === "question" && !(await enregistrerEtape())) return;
+  if (parcours.occupe) return;
+  // Réponse refusée, fiche abîmée ou verrouillée : on doit quand même pouvoir sortir du plein écran
+  if (parcours.ecran === "question" && !(await enregistrerEtape()) &&
+    !confirm(`${$("#pc-scene .pc-erreur").textContent}\n\nFermer sans enregistrer cette réponse ?`)) return;
   $("#parcours").hidden = true;
   document.body.classList.remove("parcours-ouvert");
+  fondInerte(false);
   renderFiche();
   showTab("fiche");
   window.scrollTo(0, 0);
@@ -837,6 +1001,8 @@ function renderParcours() {
   else if (parcours.ecran === "fin") z.innerHTML = ecranFin();
   else z.innerHTML = ecranQuestion(q);
   z.firstElementChild.classList.add(parcours.sens < 0 ? "entre-gauche" : "entre-droite");
+  z.firstElementChild.tabIndex = -1; // le clavier (Échap, Tab) suit l'écran affiché
+  z.firstElementChild.focus({ preventScroll: true });
 
   if (enQuestion) {
     majNav();
@@ -1000,6 +1166,16 @@ function majIndices() {
 async function enregistrerEtape() {
   if (parcours.ecran !== "question") return true;
   const q = fiche.questions[parcours.i];
+  // Date à moitié remplie, nombre illisible : le navigateur rend une valeur vide, qui effacerait la réponse sans le dire
+  const illisible = [...document.querySelectorAll("#pc-scene input")].find((x) => x.validity.badInput);
+  if (illisible) {
+    const c = q.champs[illisible.closest("[data-c]").dataset.c];
+    const zone = $("#pc-scene .pc-erreur");
+    zone.textContent = `${c.label} : la valeur est incomplète ou illisible. Corrige-la, ou vide le champ.`;
+    zone.hidden = false;
+    illisible.focus();
+    return false;
+  }
   const r = lireEtape(q);
   if (r.texte || r.champs.some(Boolean)) parcours.brouillon[q.n] = r;
   else delete parcours.brouillon[q.n];
@@ -1058,14 +1234,17 @@ function pillClick(e) {
 // ---------- Événements de l'interface ----------
 
 function showTab(name) {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === name);
+    t.setAttribute("aria-current", t.dataset.tab === name ? "page" : "false");
+  });
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === name));
 }
 
 document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
-  if (t.classList.contains("tab")) return showTab(t.dataset.tab);
+  if (t.classList.contains("tab")) { $("#status").hidden = true; return showTab(t.dataset.tab); }
   if (t.dataset.pc || t.dataset.pcAller) return actionParcours(t);
   if (t.dataset.parcours !== undefined) return ouvrirParcours(t.dataset.parcours);
   if (t.dataset.goto) return showTab(t.dataset.goto);
@@ -1075,13 +1254,13 @@ document.addEventListener("click", (e) => {
   if (t.dataset.scale) {
     const v = Number(t.dataset.val);
     state.feel[t.dataset.scale] = state.feel[t.dataset.scale] === v ? undefined : v;
-    return renderScales();
+    return garderFocus(`[data-scale="${t.dataset.scale}"][data-val="${v}"]`, renderScales);
   }
-  if (t.dataset.rpe) { rating.rpe = Number(t.dataset.rpe); return drawRate(); }
-  if (t.dataset.feelv) { rating.feel = Number(t.dataset.feelv); return drawRate(); }
+  if (t.dataset.rpe) { rating.rpe = Number(t.dataset.rpe); return garderFocus(`[data-rpe="${rating.rpe}"]`, drawRate); }
+  if (t.dataset.feelv) { rating.feel = Number(t.dataset.feelv); return garderFocus(`[data-feelv="${rating.feel}"]`, drawRate); }
   if (t.id === "save-threshold") return saveThreshold(t.dataset.ms);
   if (t.id === "wk-cancel") return resetWorkoutForm();
-  if (t.id === "refresh") return loadAll();
+  if (t.id === "refresh") { loadFiche(); return loadAll(); }
   if (t.id === "coach-run") return runCoach("claude");
   if (t.id === "coach-load") return runCoach("fichier");
   if (t.id === "coach-apply") return applyCoach();
@@ -1106,12 +1285,19 @@ $("#parcours").addEventListener("keydown", (e) => {
 });
 $("#feel-date").addEventListener("change", (e) => loadFeelForm(e.target.value));
 $("#vma-dist").addEventListener("input", renderVma);
+$("#vma-form").addEventListener("submit", (e) => e.preventDefault()); // Entrée rechargerait toute la page
+$("#coach-result").addEventListener("change", (e) => {
+  if (e.target.classList.contains("coach-check")) coach.prop.changes[e.target.dataset.index].choisi = e.target.checked;
+});
+// Retour sur l'application un autre jour : les dates et les données de la veille ne valent plus
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.jour && state.jour !== TODAY()) { perimerCoach(); loadAll(); }
+});
 $("#rate-dialog").addEventListener("close", () => {
   if ($("#rate-dialog").returnValue === "ok") saveRate();
 });
 
-$("#feel-date").value = TODAY();
-$("#feel-date").max = TODAY();
+majDateRessenti();
 renderTemplateOptions();
 resetWorkoutForm();
 renderScales();

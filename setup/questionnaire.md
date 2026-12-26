@@ -4,7 +4,7 @@ Les réponses vont dans `coach-ia/coureur.md` (privé, jamais versionné), sous 
 
 Le coureur peut aussi y répondre dans l'application, onglet **Ma fiche** : ses réponses vont dans un bloc balisé de chaque section (`fiche.js`), sans toucher au texte écrit à la main autour. Les questions de l'onglet sont lues ici : garde le format `## Section`, puis `N. question`.
 
-Le coach ne voit dans Intervals.icu que les 4 dernières semaines de course : l'historique, l'autre sport et les contraintes de temps n'arrivent que par cette fiche.
+Le coach ne voit dans Intervals.icu que les 4 dernières semaines de course : l'historique, l'autre sport et les contraintes de temps n'arrivent que par cette fiche. Elle est lue en entier dans une conversation ; l'analyse automatique de l'application n'en reçoit que la course, la distance, le temps visé et la date (question 1).
 
 ## Les champs imposés
 Sous une question, chaque ligne `- Libellé | type | …` impose un champ. L'application refuse une valeur hors bornes, et la question n'est complète que quand tous ses champs obligatoires sont remplis ; un champ « Précisions » en texte libre reste toujours possible. Une question sans champ se répond en texte libre.

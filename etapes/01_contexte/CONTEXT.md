@@ -13,7 +13,7 @@ Do NOT load : le fichier .env, le code de l'application, les cycles précédents
 
 ## Outputs
 - `contexte.json` -> `coach-ia/`, avec :
-  - `donnees` : sorties des 4 dernières semaines, ressenti sur 14 jours, forme, séances des 14 prochains jours, états des garde-fous (`etats`) ;
+  - `donnees` : sorties des 4 dernières semaines, ressenti sur 14 jours, forme, séances et courses des 14 prochains jours, états des garde-fous (`etats`) ;
   - `consignes` : les consignes de coach, tirées de `coach.js` ;
   - `format_reponse` : le format de la proposition (JSON Schema).
 

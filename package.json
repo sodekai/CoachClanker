@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node --env-file=.env server.js",
-    "test": "node test/garde-fous.test.js"
+    "test": "node --test test/garde-fous.test.js test/contexte.test.js test/seances.test.js test/consignes.test.js test/serveur.test.js test/interface.test.js"
   },
   "repository": {
     "type": "git",

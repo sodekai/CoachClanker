@@ -2,7 +2,7 @@
   --bg: #f5f3ef;
   --card: #ffffff;
   --ink: #1f2328;
-  --muted: #6b7280;
+  --muted: #5b6270;
   --line: #e5e2dc;
   --accent: #c2410c;
   --accent-soft: #fff1e8;
@@ -65,6 +65,7 @@ main { padding: 20px 24px 48px; max-width: 1200px; margin: 0 auto; }
   display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
 }
+.item > div { min-width: 0; overflow-wrap: anywhere; } /* un nom sans espace ne pousse plus les boutons hors de l'écran */
 .item .when { font-size: 12px; color: var(--muted); text-transform: capitalize; }
 .item .title { font-weight: 600; }
 .item .meta { font-size: 13px; color: var(--muted); }
@@ -102,7 +103,7 @@ code { background: #f3f4f6; padding: 0 4px; border-radius: 4px; }
 .warn { background: var(--warn-bg); color: var(--warn-ink); padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 8px; }
 .alert { margin: 16px 24px 0; padding: 14px 16px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger-ink); }
 .alert b { display: block; margin-bottom: 2px; }
-.status { margin: 12px 24px 0; padding: 10px 14px; border-radius: 8px; background: #e0f2fe; color: #075985; font-size: 14px; }
+.status { position: sticky; top: 8px; z-index: 10; margin: 12px 24px 0; padding: 10px 14px; border-radius: 8px; background: #e0f2fe; color: #075985; font-size: 14px; }
 .status.error { background: var(--danger-bg); color: var(--danger-ink); }
 .status.ok { background: #dcfce7; color: var(--ok); }
 
@@ -114,7 +115,7 @@ code { background: #f3f4f6; padding: 0 4px; border-radius: 4px; }
   border-radius: 8px; font-size: 13px;
 }
 .seg button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-.seg button.lvl3.on { background: #d97706; border-color: #d97706; }
+.seg button.lvl3.on { background: #b45309; border-color: #b45309; }
 .seg button.lvl4.on { background: #b91c1c; border-color: #b91c1c; }
 
 .chart svg { width: 100%; height: auto; display: block; }
@@ -156,6 +157,8 @@ dialog h3 { margin-top: 0; }
 .badge.act-supprimer { background: var(--danger-bg); color: var(--danger-ink); margin-left: 0; }
 .badge.act-ajouter { background: #dcfce7; color: var(--ok); margin-left: 0; }
 .badge.act-garder { background: #f3f4f6; color: var(--muted); margin-left: 0; }
+.coach-bilan { margin-top: 12px; font-size: 14px; }
+.coach-bilan ul { margin: 4px 0 8px; padding-left: 20px; }
 .coach-steps { font-size: 14px; margin: 8px 0 4px; padding-left: 20px; }
 .coach-steps q { font-style: italic; }
 
@@ -230,6 +233,7 @@ body.parcours-ouvert { overflow: hidden; }
 .pc-scene { flex: 1; display: flex; justify-content: center; padding: 28px 20px 48px; }
 .pc-carte { width: 100%; max-width: 620px; align-self: flex-start; background: var(--card); border: 1px solid var(--line);
   border-radius: 18px; padding: 32px 34px 26px; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 12px 32px -12px rgba(120,53,15,.18); }
+.pc-carte:focus { outline: none; }
 .entre-droite { animation: pc-droite .28s ease-out; }
 .entre-gauche { animation: pc-gauche .28s ease-out; }
 @keyframes pc-droite { from { opacity: 0; transform: translateX(24px); } }

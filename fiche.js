@@ -13,6 +13,12 @@ const DEBUT = "<!-- questionnaire:debut -->";
 const FIN = "<!-- questionnaire:fin -->";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LONGUEUR_MAX = 600;
+// Une vraie date du calendrier : Date.parse accepte « 2027-02-30 » et la décale au 2 mars.
+function dateValide(s) {
+  if (typeof s !== "string" || !DATE_RE.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
 const JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 const TYPES = ["nombre", "date", "date_course", "temps", "heure", "jour", "jours", "choix", "texte"];
 const PRECISIONS = "Précisions";
@@ -93,7 +99,7 @@ function valider(champ, brut, n) {
     }
     case "date":
     case "date_course":
-      if (!DATE_RE.test(v) || Number.isNaN(Date.parse(v))) err("date au format AAAA-MM-JJ attendue");
+      if (!dateValide(v)) err("date au format AAAA-MM-JJ attendue");
       return v;
     case "temps": {
       const m = v.match(/^(\d{1,2})[:h](\d{2})$/);
@@ -115,7 +121,7 @@ function valider(champ, brut, n) {
       if (!champ.options.includes(v)) err(`choisir parmi : ${champ.options.join(", ")}`);
       return v;
     default:
-      return nettoyer(v);
+      return texteLibre(v, n);
   }
 }
 
@@ -145,9 +151,12 @@ const relire = (champ, texte) => (champ.type === "nombre" && champ.unite && text
   ? texte.slice(0, -champ.unite.length - 1) : texte);
 
 // Une réponse tient sur une ligne : pas de retour à la ligne (une ligne « date_course: » serait lue comme la date),
-// pas de balise de commentaire (elle casserait le bloc), longueur bornée.
-const nettoyer = (v) =>
-  String(v ?? "").replace(/\s*\r?\n\s*/g, " ").replace(/<!--|-->/g, "").replace(/\s+/g, " ").trim().slice(0, LONGUEUR_MAX);
+// pas de balise de commentaire (elle casserait le bloc), longueur bornée (refusée plutôt que coupée en silence).
+function texteLibre(v, n) {
+  const t = String(v ?? "").replace(/\s*\r?\n\s*/g, " ").replace(/<!--|-->/g, "").replace(/\s+/g, " ").trim();
+  if (t.length > LONGUEUR_MAX) throw new Error(`Question ${n} : ${LONGUEUR_MAX} caractères au plus (${t.length} écrits), raccourcis ta réponse`);
+  return t;
+}
 
 const dateCourseDe = (questions, reponses) => {
   for (const q of questions) {
@@ -156,6 +165,23 @@ const dateCourseDe = (questions, reponses) => {
   }
   return "";
 };
+
+// L'objectif, pour le coach et pour l'interface : course, distance, date, temps visé, et l'allure à tenir en s/km.
+// null tant que la course n'est pas remplie.
+const KM_COURSE = { marathon: 42.195, "semi-marathon": 21.0975, "10 km": 10 };
+function objectifDe(questions, reponses) {
+  const q = questions.find((x) => x.champs.some((c) => c.type === "date_course"));
+  const champs = (q && reponses[q.n] && reponses[q.n].champs) || [];
+  const valeur = (label) => champs[q.champs.findIndex((c) => c.label === label)] || "";
+  if (!q || !valeur("Course")) return null;
+  const temps = valeur("Temps visé");
+  const [h, m] = temps.split(":").map(Number);
+  const km = KM_COURSE[valeur("Distance")];
+  return {
+    course: valeur("Course"), distance: valeur("Distance"), date: dateCourseDe(questions, reponses), temps,
+    allure_s: h * 60 + m > 0 && km ? Math.floor((h * 3600 + m * 60) / km) : null,
+  };
+}
 
 function manquantes(questions, reponses) {
   return questions
@@ -190,26 +216,41 @@ function bornesSection(lignes, titre) {
   return [debut, fin];
 }
 
+// Les repères du bloc dans les lignes d'une section : [début, fin], ou null s'il n'y en a pas. Une fiche abîmée
+// (repère effacé ou en double) reste lisible au mieux, mais « abime » interdit d'y écrire : le texte manuel serait emporté.
+function bornesBloc(contenu) {
+  const reperes = (x) => contenu.flatMap((l, i) => (l.trim() === x ? [i] : []));
+  const debuts = reperes(DEBUT);
+  const fins = reperes(FIN);
+  if (!debuts.length && !fins.length) return null;
+  const debut = debuts.length ? debuts[0] : -1;
+  const fin = fins.find((i) => i > debut) ?? contenu.length;
+  return { debut, fin, abime: debuts.length !== 1 || fins.length !== 1 || fins[0] < debut };
+}
+
 // Un bloc : « - QN. question », puis « - Libellé : valeur » par champ rempli. L'ancien format
-// « - QN. question → réponse » est relu comme des précisions.
+// « - QN. question → réponse » est relu comme des précisions. Renvoie les lignes non reconnues : du texte ajouté à la main.
 function lireBloc(bloc, questions, reponses) {
+  const autres = [];
   let q = null;
   for (const l of bloc) {
     const t = l.match(/^- Q(\d+)\. (.*)$/);
     if (t) {
       q = questions.find((x) => x.n === Number(t[1])) || null;
-      if (!q) continue;
+      if (!q) { autres.push(l); continue; }
       reponses[q.n] = { champs: q.champs.map(() => ""), texte: "" };
       const ancien = t[2].split(" → ");
       if (ancien.length > 1) reponses[q.n].texte = ancien.slice(1).join(" → ").trim();
       continue;
     }
     const c = l.match(/^\s+- (.+?) : (.*)$/);
-    if (!c || !q) continue;
+    if (!c || !q) { if (l.trim()) autres.push(l); continue; }
     const i = q.champs.findIndex((x) => x.label === c[1]);
     if (i >= 0) reponses[q.n].champs[i] = relire(q.champs[i], c[2].trim());
     else if (c[1] === PRECISIONS || c[1] === REPONSE) reponses[q.n].texte = c[2].trim();
+    else autres.push(l);
   }
+  return autres;
 }
 
 function lireFiche(texte, questions) {
@@ -221,10 +262,9 @@ function lireFiche(texte, questions) {
     const b = bornesSection(lignes, titre);
     if (!b) continue;
     const contenu = lignes.slice(b[0] + 1, b[1]);
-    const i = contenu.indexOf(DEBUT);
-    const j = contenu.indexOf(FIN);
-    if (i >= 0 && j > i) lireBloc(contenu.slice(i + 1, j), questions, reponses);
-    manuel[titre] = (i >= 0 && j > i ? [...contenu.slice(0, i), ...contenu.slice(j + 1)] : contenu).join("\n").trim();
+    const r = bornesBloc(contenu);
+    if (r) lireBloc(contenu.slice(r.debut + 1, r.fin), questions, reponses);
+    manuel[titre] = (r && !r.abime ? [...contenu.slice(0, r.debut), ...contenu.slice(r.fin + 1)] : contenu).join("\n").trim();
   }
   // La date de l'en-tête prime : c'est elle que lit le coach.
   const date = champEntete(entete, "date_course");
@@ -241,6 +281,7 @@ function lireFiche(texte, questions) {
     status: champEntete(entete, "status") || "à compléter",
     mis_a_jour: champEntete(entete, "mis_a_jour"),
     date_course: dateCourseDe(questions, reponses),
+    objectif: objectifDe(questions, reponses),
     reponses,
     manuel,
     manquantes: manquantes(questions, reponses),
@@ -267,7 +308,7 @@ function normaliser(questions, saisie) {
     const r = brut[q.n] || {};
     const champs = q.champs.map((c, i) => valider(c, Array.isArray(r.champs) ? r.champs[i] : "", q.n));
     verifierCoherence(q, champs);
-    const texte = nettoyer(r.texte);
+    const texte = texteLibre(r.texte, q.n);
     if (texte || champs.some(Boolean)) reponses[q.n] = { champs, texte };
   }
   return reponses;
@@ -316,13 +357,19 @@ function ecrireFiche(texte, questions, saisie, aujourdhui) {
     }
     const [d] = b;
     let f = b[1];
-    const i = lignes.findIndex((l, k) => k > d && k < f && l === DEBUT);
-    const j = lignes.findIndex((l, k) => k > i && k < f && l === FIN);
-    if (i >= 0 && j > i) {
-      let a = i;
+    const r = bornesBloc(lignes.slice(d + 1, f));
+    if (r && r.abime) {
+      throw new Error(`Ta fiche coach-ia/coureur.md est abîmée, section « ${titre} » : il y faut une seule ligne « ${DEBUT} », puis une seule ligne « ${FIN} ». Rien n'a été enregistré : corrige ces lignes, ou demande-le à Claude.`);
+    }
+    if (r) {
+      const j = d + 1 + r.fin;
+      let a = d + 1 + r.debut;
+      // Une note ajoutée à la main dans le bloc n'est pas une réponse : elle est gardée, au-dessus du bloc.
+      const notes = lireBloc(lignes.slice(a + 1, j), questions, {});
       if (a > d + 1 && lignes[a - 1].trim() === "") a--;
-      lignes.splice(a, j - a + 1);
-      f -= j - a + 1;
+      const remplace = notes.length ? ["", ...notes] : [];
+      lignes.splice(a, j - a + 1, ...remplace);
+      f += remplace.length - (j - a + 1);
     }
     const qs = questions.filter((q) => q.section === titre && reponses[q.n]);
     if (!qs.length) continue;
@@ -339,12 +386,34 @@ function ecrireFiche(texte, questions, saisie, aujourdhui) {
     lignes.splice(k, 0, ...(k > d + 1 ? [""] : []), ...bloc);
   }
 
-  return ["---", ...nouvelEntete, "---", lignes.join("\n").replace(/\n*$/, "\n")].join("\n");
+  const ecrit = ["---", ...nouvelEntete, "---", lignes.join("\n").replace(/\n*$/, "\n")].join("\n");
+  return /\r\n/.test(texte || "") ? ecrit.replace(/\n/g, "\r\n") : ecrit; // fins de ligne Windows gardées
 }
 
 // ---------- Fichiers (chemins fixes) ----------
 
-const lireTexte = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+// null seulement si la fiche n'existe pas : un fichier verrouillé pris pour une fiche absente serait remplacé par une
+// fiche vide. La marque invisible que Windows met parfois en tête (BOM) cacherait l'en-tête : on la retire.
+function lireTexte(f) {
+  try { return fs.readFileSync(f, "utf8").replace(/^\uFEFF/, ""); } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw new Error(`Impossible de lire ta fiche coach-ia/coureur.md (${e.code}) : ferme-la si elle est ouverte ailleurs, puis réessaie`);
+  }
+}
+
+// Écrit à côté puis remplace d'un coup : une coupure en pleine écriture laisse l'ancienne fiche entière.
+function ecrireTexte(f, texte) {
+  const provisoire = f + ".tmp";
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(provisoire, texte, "utf8");
+    fs.renameSync(provisoire, f);
+  } catch (e) {
+    fs.rmSync(provisoire, { force: true });
+    throw new Error(`Impossible d'enregistrer ta fiche coach-ia/coureur.md (${e.code}) : ferme-la si elle est ouverte ailleurs, puis réessaie`);
+  }
+}
+
 const questions = (fichier = QUESTIONNAIRE) => lireQuestions(fs.readFileSync(fichier, "utf8"));
 
 function etat({ fiche = FICHE, questionnaire = QUESTIONNAIRE } = {}) {
@@ -353,12 +422,12 @@ function etat({ fiche = FICHE, questionnaire = QUESTIONNAIRE } = {}) {
 }
 
 function enregistrer(saisie, aujourdhui, { fiche = FICHE, questionnaire = QUESTIONNAIRE } = {}) {
-  if (!saisie || typeof saisie !== "object" || typeof (saisie.reponses || {}) !== "object") throw new Error("Réponses invalides");
+  // Sans « reponses », toute la fiche serait effacée ; { reponses: {} } reste un effacement voulu.
+  const r = saisie && saisie.reponses;
+  if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error("Réponses invalides");
   const qs = questions(questionnaire);
-  const texte = ecrireFiche(lireTexte(fiche), qs, saisie, aujourdhui);
-  fs.mkdirSync(path.dirname(fiche), { recursive: true });
-  fs.writeFileSync(fiche, texte, "utf8");
+  ecrireTexte(fiche, ecrireFiche(lireTexte(fiche), qs, saisie, aujourdhui));
   return etat({ fiche, questionnaire });
 }
 
-module.exports = { lireQuestions, lireFiche, ecrireFiche, etat, enregistrer, DEBUT, FIN };
+module.exports = { lireQuestions, lireFiche, ecrireFiche, etat, enregistrer, dateValide, DEBUT, FIN };
