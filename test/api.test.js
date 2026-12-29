@@ -1,15 +1,13 @@
-// Tests du serveur local, de coach-cli.js, de fiche.js et de lancer.cmd : node test/serveur.test.js
+// Tests de api.js, de coach-cli.js, de fiche.js et de lancer.cmd : node test/api.test.js
 // Aucun appel réel : une copie de l'application tourne dans un dossier temporaire, avec une fausse clé et un faux
 // Intervals.icu (fetch remplacé). Rien n'est lu ni écrit dans coach-ia/. Toutes les données sont fictives.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const http = require("node:http");
-const { spawn, spawnSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 
 const RACINE = path.join(__dirname, "..");
-const PORT = 8895;
 const CLE = "cle-fictive-de-test";
 const APP = fs.mkdtempSync(path.join(os.tmpdir(), "coach marathon é "));
 for (const f of fs.readdirSync(RACINE)) {
@@ -39,7 +37,7 @@ globalThis.fetch = async (url, o = {}) => {
       const garde = setTimeout(() => {}, 3000);
       if (o.signal) o.signal.addEventListener("abort", () => { clearTimeout(garde); non(o.signal.reason); });
     });
-    return new Response(p.corps ?? "", { status: p.statut, headers: p.entetes || {} });
+    return new Response(p.statut === 204 ? null : p.corps ?? "", { status: p.statut, headers: p.entetes || {} });
   }
   const json = (x) => new Response(JSON.stringify(x), { status: 200 });
   if (method !== "GET") return json({ id: 99 });
@@ -55,77 +53,49 @@ const HTML = "<html>maintenance</html>";
 // Un faux Claude qui se ferme aussitôt, sans lire les données envoyées
 const FAUX_CLAUDE = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "hostname.exe") : "/bin/true";
 
-// Environnement des processus : ni la vraie clé, ni Claude, ni ouverture du navigateur
-const ENV = { ...process.env, INTERVALS_API_KEY: CLE, PORT: String(PORT), CLAUDE_BIN: FAUX_CLAUDE, TEMP: APP, TMP: APP, TMPDIR: APP };
-delete ENV.OUVRIR_NAVIGATEUR;
+// Environnement des processus : ni la vraie clé, ni Claude
+const ENV = { ...process.env, INTERVALS_API_KEY: CLE, CLAUDE_BIN: FAUX_CLAUDE, TEMP: APP, TMP: APP, TMPDIR: APP };
 delete ENV.NODE_OPTIONS;
 const lancer = (args, env = {}) => spawnSync(process.execPath, ["--require", FAUX, ...args], { cwd: APP, env: { ...ENV, ...env }, encoding: "utf8", timeout: 20000 });
 
-// ---------- Serveur ----------
+// ---------- api.js, sans fenêtre ----------
 
-let serveur = null;
-let journal = "";
-function demarrer() {
-  return new Promise((resolve, reject) => {
-    journal = "";
-    serveur = spawn(process.execPath, ["--require", FAUX, "server.js"], { cwd: APP, env: ENV });
-    const lire = (d) => { journal += d; if (/est lancé/.test(journal)) resolve(); };
-    serveur.stdout.on("data", lire);
-    serveur.stderr.on("data", lire);
-    serveur.on("exit", (code) => { serveur = null; reject(new Error(`serveur arrêté (${code}) : ${journal}`)); });
-  });
-}
+Object.assign(process.env, ENV); // lu par la copie de api.js et de coach.js au chargement
+require(FAUX);
+const api = require(path.join(APP, "api.js"));
 
-// Requête brute : fetch normaliserait les adresses et interdirait l'en-tête Host
-function appel(method, chemin, { corps, entetes = {}, origine = true } = {}) {
-  return new Promise((resolve, reject) => {
-    const texte = corps === undefined ? undefined : typeof corps === "string" ? corps : JSON.stringify(corps);
-    const headers = {
-      ...(origine && method !== "GET" ? { Origin: `http://127.0.0.1:${PORT}` } : {}),
-      ...(texte !== undefined ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(texte) } : {}),
-      ...entetes,
-    };
-    const req = http.request({ host: "127.0.0.1", port: PORT, method, path: chemin, headers, agent: false, timeout: 5000 }, (res) => {
-      let t = "";
-      res.on("data", (d) => { t += d; });
-      res.on("end", () => { let json = null; try { json = JSON.parse(t); } catch { /* pas du JSON */ } resolve({ statut: res.statusCode, entetes: res.headers, texte: t, json }); });
-    });
-    req.on("timeout", () => req.destroy(new Error("pas de réponse en 5 s")));
-    req.on("error", reject);
-    req.end(texte);
-  });
+async function appel(method, chemin, { corps, hote = "app" } = {}) {
+  const body = corps === undefined ? undefined : typeof corps === "string" ? corps : JSON.stringify(corps);
+  const r = await api.repondre(new Request(`coach://${hote}${chemin}`, { method, body }));
+  const texte = await r.text();
+  let json = null;
+  try { json = JSON.parse(texte); } catch { /* pas du JSON */ }
+  return { statut: r.status, entetes: Object.fromEntries(r.headers), texte, json };
 }
 
 const tests = [];
 const test = (nom, f) => tests.push([nom, f]);
 
-test("une adresse illisible n'arrête pas le serveur", async () => {
-  scenario();
-  const r = await appel("GET", "//");
-  assert.equal(r.statut, 400);
-  assert.equal((await appel("GET", "/")).statut, 200);
-});
-
-test("un autre site ne peut ni lire, ni écrire, ni encadrer l'application", async () => {
+test("autre hôte, route ou méthode inconnue : refusés sans appel ; protections sur toutes les réponses", async () => {
   scenario();
   const lecture = "/api/wellness?oldest=2027-01-01&newest=2027-01-02";
-  assert.equal((await appel("GET", lecture, { entetes: { Host: `pirate.example:${PORT}` } })).statut, 403);
-  assert.equal((await appel("GET", lecture, { entetes: { "Sec-Fetch-Site": "cross-site" } })).statut, 403);
-  assert.equal((await appel("GET", lecture, { entetes: { "Sec-Fetch-Site": "same-site" } })).statut, 403, "une autre application locale");
-  assert.equal((await appel("GET", lecture, { entetes: { Origin: "https://pirate.example" } })).statut, 403);
-  for (const Origin of ["https://pirate.example", "null", "http://127.0.0.1:3000"]) {
-    assert.equal((await appel("DELETE", "/api/events/12", { origine: false, entetes: { Origin } })).statut, 403);
-  }
-  assert.equal((await appel("DELETE", "/api/events/12", { origine: false })).statut, 403, "écriture sans Origin");
-  assert.equal((await appel("POST", "/api/events", { corps: "{}", entetes: { "Content-Type": "text/plain" } })).statut, 415);
+  assert.equal((await appel("GET", lecture, { hote: "pirate.example" })).statut, 403);
+  assert.equal((await appel("GET", "/api/inconnue")).statut, 404);
+  assert.equal((await appel("POST", "/", { corps: {} })).statut, 405);
   assert.deepEqual(appels(), [], "rien ne doit partir vers Intervals.icu");
-  // L'application elle-même, et une adresse tapée à la main, passent
-  for (const s of ["same-origin", "none"]) assert.equal((await appel("GET", lecture, { entetes: { "Sec-Fetch-Site": s } })).statut, 200);
   for (const p of ["/", lecture]) {
-    const { entetes } = await appel("GET", p);
-    assert.equal(entetes["x-frame-options"], "DENY");
+    const { statut, entetes } = await appel("GET", p);
+    assert.equal(statut, 200);
+    assert.match(entetes["content-security-policy"], /default-src 'self'/);
     assert.equal(entetes["x-content-type-options"], "nosniff");
   }
+});
+
+test("suppression confirmée sans contenu (204) : pas un échec", async () => {
+  scenario({ pannes: { "DELETE /athlete/0/events/12": { statut: 204, corps: null } } });
+  const r = await appel("DELETE", "/api/events/12");
+  assert.equal(r.statut, 200);
+  assert.deepEqual(r.json, {});
 });
 
 test("aucun fichier hors de public/ n'est servi", async () => {
@@ -250,7 +220,7 @@ test("coach : une proposition envoyée deux fois dans la sélection n'est appliq
   assert.equal(appels().filter((l) => l.startsWith("POST")).length, 1);
 });
 
-test("coach : Claude Code qui se ferme aussitôt n'arrête pas le serveur", async () => {
+test("coach : Claude Code qui se ferme aussitôt n'arrête pas l'application", async () => {
   // Beaucoup de texte à envoyer, pour que l'envoi soit coupé en route
   scenario({ wellness: Array.from({ length: 3000 }, () => ({ id: "2026-01-01", comments: "note fictive ".repeat(20) })) });
   const r = await appel("POST", "/api/coach/propose", { corps: {} });
@@ -323,24 +293,35 @@ test("fiche : un envoi sans réponses est refusé et n'efface rien", async () =>
   scenario();
   assert.equal((await appel("PUT", "/api/fiche", { corps: { reponses: { 12: { texte: "vacances fictives" } } } })).statut, 200);
   for (const corps of [undefined, {}, { reponses: null }, { reponses: [] }]) {
-    const r = await appel("PUT", "/api/fiche", { corps, entetes: { "Content-Type": "application/json" } });
+    const r = await appel("PUT", "/api/fiche", { corps });
     assert.equal(r.statut, 400, JSON.stringify(corps));
   }
   assert.equal((await appel("GET", "/api/fiche")).json.reponses[12].texte, "vacances fictives");
 });
 
-test("démarrage : port déjà pris, port invalide, clé absente", () => {
-  scenario();
-  const pris = lancer(["server.js"]);
-  assert.equal(pris.status, 1);
-  assert.match(pris.stderr, new RegExp(`port ${PORT} est déjà utilisé`));
-  assert.ok(!/at .*node:/.test(pris.stderr), "pas de trace technique");
-  for (const port of ["abc", "99999"]) assert.match(lancer(["server.js"], { PORT: port }).stderr, /PORT.*invalide/);
+test("démarrage : clé absente", () => {
   for (const cle of ["", "colle-ta-cle-ici"]) {
-    const r = lancer(["server.js"], { INTERVALS_API_KEY: cle });
+    const r = lancer(["api.js"], { INTERVALS_API_KEY: cle });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Clé API Intervals\.icu absente/);
   }
+});
+
+test("fermeture : un envoi commencé va au bout, Claude n'est plus lancé", () => {
+  scenario();
+  const r = lancer(["-e", `
+    const api = require("./api");
+    const vrai = globalThis.fetch;
+    let fini = false;
+    globalThis.fetch = async (...a) => { await new Promise((s) => setTimeout(s, 150)); const x = await vrai(...a); fini = true; return x; };
+    api.repondre(new Request("coach://app/api/events/12", { method: "DELETE" }));
+    api.terminer().then(async () => {
+      console.log("envoi fini : " + fini);
+      const p = await api.repondre(new Request("coach://app/api/coach/propose", { method: "POST", body: "{}" }));
+      console.log((await p.json()).error);
+    });`]);
+  assert.match(r.stdout, /envoi fini : true/, r.stderr);
+  assert.match(r.stdout, /se ferme/);
 });
 
 // ---------- coach-cli.js ----------
@@ -526,7 +507,7 @@ test("fiche : repère manquant ou en double, les réponses se lisent et rien n'e
 // ---------- lancer.cmd (Windows) ----------
 
 if (process.platform === "win32") {
-  test("lancer.cmd : .env absent, Node absent ou trop ancien, version acceptée", () => {
+  test("lancer.cmd : .env absent, installation la première fois, puis ouverture de la fenêtre", () => {
     const bin = path.join(APP, "faux node");
     fs.mkdirSync(bin);
     const systeme = path.join(process.env.SystemRoot, "System32");
@@ -534,20 +515,26 @@ if (process.platform === "win32") {
       const env = { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT, PATH };
       return spawnSync(path.join(systeme, "cmd.exe"), ["/d", "/c", "lancer.cmd"], { cwd: APP, env, encoding: "utf8", input: "\r\n", timeout: 10000 }).stdout;
     };
+    fs.writeFileSync(path.join(bin, "npm.cmd"), "@echo INSTALLE %*\r\n");
     const avecVersion = (v) => {
-      fs.writeFileSync(path.join(bin, "node.cmd"), `@echo off\r\nif "%~1"=="-v" (echo ${v}) else (echo LANCE %* navigateur=%OUVRIR_NAVIGATEUR%)\r\n`);
+      fs.writeFileSync(path.join(bin, "node.cmd"), `@echo ${v}\r\n`);
       return cmd(`${bin};${systeme}`);
     };
     fs.rmSync(path.join(APP, ".env"), { force: true });
     assert.match(avecVersion("v24.1.0"), /\.env est absent/);
     fs.writeFileSync(path.join(APP, ".env"), "INTERVALS_API_KEY=fictive\n");
     assert.match(cmd(systeme), /Node\.js est introuvable/);
-    for (const v of ["v18.20.0", "v20.5.1"]) {
+    for (const v of ["v20.19.0", "v22.11.0"]) {
       const t = avecVersion(v);
       assert.match(t, /trop ancienne/, v);
-      assert.ok(!t.includes("LANCE"), v);
+      assert.ok(!t.includes("INSTALLE"), v);
     }
-    for (const v of ["v20.6.0", "v22.0.0", "v24.19.0"]) assert.match(avecVersion(v), /LANCE --env-file.*server\.js navigateur=1/, v);
+    for (const v of ["v22.12.0", "v24.19.0"]) assert.match(avecVersion(v), /INSTALLE run installer[^]*n'a pas abouti/, v);
+    // Fenêtre installée : ouverte directement, même sans Node (un faux electron.exe qui se ferme aussitôt)
+    const dist = path.join(APP, "node_modules", "electron", "dist");
+    fs.mkdirSync(dist, { recursive: true });
+    fs.copyFileSync(FAUX_CLAUDE, path.join(dist, "electron.exe"));
+    assert.ok(!/introuvable|INSTALLE/.test(cmd(systeme)));
   });
 }
 
@@ -555,7 +542,6 @@ if (process.platform === "win32") {
   let echecs = 0;
   for (const [nom, f] of tests) {
     try {
-      if (!serveur) await demarrer();
       await f();
       console.log("ok   ", nom);
     } catch (e) {
@@ -563,7 +549,6 @@ if (process.platform === "win32") {
       console.error("ÉCHEC", nom, "\n     ", String(e.message).slice(0, 400).replace(/\n/g, "\n      "));
     }
   }
-  if (serveur) await new Promise((fin) => { serveur.removeAllListeners("exit"); serveur.once("exit", fin); serveur.kill(); });
   fs.rmSync(APP, { recursive: true, force: true, maxRetries: 5 });
   console.log(echecs ? `\n${echecs} test(s) en échec sur ${tests.length}.` : `\n${tests.length} tests réussis.`);
   process.exitCode = echecs ? 1 : 0;

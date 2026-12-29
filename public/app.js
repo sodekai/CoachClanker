@@ -1,5 +1,5 @@
 // Coach Marathon - interface
-// Toutes les requêtes passent par le serveur local (/api/...), qui ajoute la clé API.
+// Toutes les requêtes passent par le cœur de l'application (/api/..., voir api.js), qui ajoute la clé API.
 
 // Historique redemandé à Intervals.icu à chaque lancement, jamais enregistré sur le PC : les deux derniers mois,
 // soit la semaine en cours et les 8 précédentes, entières pour que le volume de chaque semaine soit juste.
@@ -75,7 +75,7 @@ async function api(method, path, body) {
     });
   } catch {
     // Connexion coupée : impossible de savoir si la demande a eu le temps d'être traitée
-    throw Object.assign(new Error("l'application ne répond plus. Vérifie que sa fenêtre noire est toujours ouverte, sinon relance-la."), { coupure: true });
+    throw Object.assign(new Error("l'application ne répond plus. Ferme-la puis rouvre-la."), { coupure: true });
   }
   let data = null;
   try { data = await res.json(); } catch { /* vide */ }
@@ -85,7 +85,7 @@ async function api(method, path, body) {
 
 // Comme api("POST"), mais surEvenement reçoit ce qui arrive avant la réponse finale (une ligne JSON par événement)
 async function apiDirect(path, body, surEvenement) {
-  const coupure = () => Object.assign(new Error("l'application ne répond plus. Vérifie que sa fenêtre noire est toujours ouverte, sinon relance-la."), { coupure: true });
+  const coupure = () => Object.assign(new Error("l'application ne répond plus. Ferme-la puis rouvre-la."), { coupure: true });
   let res;
   try {
     res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -118,7 +118,7 @@ async function apiDirect(path, body, surEvenement) {
 // lignes : du HTML déjà échappé. danger : bouton rouge, et « Annuler » choisi d'avance.
 function confirmer({ titre, texte = "", lignes = [], ok, danger = false }) {
   const d = $("#confirm-dialog");
-  if (!d.showModal) return Promise.resolve(confirm(`${titre}\n${texte}`)); // navigateur trop ancien
+  if (!d.showModal) return Promise.resolve(confirm(`${titre}\n${texte}`)); // fenêtre de confirmation indisponible
   if (d.open) return Promise.resolve(false);
   $("#confirm-titre").textContent = titre;
   $("#confirm-texte").textContent = texte;
@@ -213,7 +213,7 @@ const debutDouleur = () => iso(addDays(new Date(), -2));
 function recentPain() {
   const since = debutDouleur();
   // Le signalement le plus grave des 3 jours (à égalité, le plus récent) : des courbatures ne masquent pas une blessure.
-  // douleur_commentaire vient du serveur, qui lit le commentaire avec la règle du coach.
+  // douleur_commentaire vient de api.js, qui lit le commentaire avec la règle du coach.
   const gravite = (w) => ((w.injury || 0) >= 2 ? w.injury : (w.soreness || 0) >= 3 ? 1 : 0);
   // Le commentaire d'une sortie compte comme celui du ressenti, ici et pour le coach.
   const sorties = state.activities.filter(isRun)
@@ -1023,10 +1023,10 @@ function lireBrouillon(json) {
   return { reponse: champ("reponse"), analyse: champ("analyse"), ajustements };
 }
 
-// Modèle et effort choisis, retenus sur ce navigateur d'une fois sur l'autre
+// Modèle et effort choisis, retenus sur ce PC d'une fois sur l'autre
 const CHOIX_COACH = ["modele", "effort"];
 function retenirChoixCoach() {
-  try { for (const k of CHOIX_COACH) localStorage.setItem("coach-" + k, $("#coach-" + k).value); } catch { /* mémoire du navigateur refusée */ }
+  try { for (const k of CHOIX_COACH) localStorage.setItem("coach-" + k, $("#coach-" + k).value); } catch { /* mémoire de la fenêtre refusée */ }
 }
 function reprendreChoixCoach() {
   try {
@@ -1251,7 +1251,7 @@ async function applyCoach() {
   const bilan = { faits: [], rates: [], message: "" };
   try {
     const r = await api("POST", "/api/coach/apply", { id: p.id, indices });
-    // Le serveur a relu le calendrier après un échec : son message dit où on en est, et réessayer ne crée pas de doublon
+    // L'application a relu le calendrier après un échec : son message dit où on en est, et réessayer ne crée pas de doublon
     for (const x of r.resultats) {
       const c = p.changes[x.index];
       Object.assign(c, x.ok ? { applique: true, echec: "" } : { echec: x.erreur });
@@ -1261,7 +1261,7 @@ async function applyCoach() {
     status(n ? `${n} changement(s) pas terminé(s) : le détail est dans l'onglet Coach IA.` : `${bilan.faits.length} changement(s) appliqué(s).`, n ? "error" : "ok");
     await loadAll({ discret: true });
   } catch (e) {
-    if (!e.code) { // pas de refus clair du serveur : l'envoi a pu commencer
+    if (!e.code) { // pas de refus clair : l'envoi a pu commencer
       coach.perime = true;
       bilan.message = "Réponse perdue pendant l'envoi : une partie des changements a pu être faite. Regarde l'onglet Séances, puis recharge la proposition.";
     } else bilan.message = (/rien n'a été modifié|déjà en cours/i.test(e.message) ? "" : "Rien n'a été modifié dans ton calendrier. ") + e.message;
@@ -1274,10 +1274,10 @@ async function applyCoach() {
 }
 
 // ---------- Ma fiche (questionnaire) ----------
-// Les questions viennent du serveur (setup/questionnaire.md) ; les réponses vont dans coach-ia/coureur.md.
+// Les questions viennent de fiche.js (setup/questionnaire.md) ; les réponses vont dans coach-ia/coureur.md.
 // Deux vues : l'onglet « Ma fiche » montre les réponses (lecture seule) ; le parcours guidé, en plein écran,
 // pose une question à la fois. Le parcours enregistre à chaque étape, et envoie toujours toutes les réponses :
-// le serveur réécrit chaque section, une section absente de l'envoi serait effacée.
+// fiche.js réécrit chaque section, une section absente de l'envoi serait effacée.
 
 let fiche = null;
 const parcours = { i: 0, ecran: "question", brouillon: {}, erreur: "", sens: 1, occupe: false };
@@ -1529,7 +1529,7 @@ function ecranQuestion(q) {
   </div>`;
 }
 
-// Un champ imposé : un contrôle qui ne laisse saisir que des valeurs valables (le serveur revérifie).
+// Un champ imposé : un contrôle qui ne laisse saisir que des valeurs valables (fiche.js revérifie).
 function pcChamp(c, i, v) {
   const lab = `<div class="pc-label">${esc(c.label)}${c.facultatif ? ' <span class="opt">facultatif</span>' : ""}</div>`;
   let ctl;
@@ -1574,7 +1574,7 @@ function lireEtape(q) {
     if (k === "un") r.champs[i] = el.querySelector("input:checked")?.value || "";
     else if (k === "plusieurs") r.champs[i] = [...el.querySelectorAll("input:checked")].map((x) => x.value).join(", ");
     else if (k === "temps") {
-      // minutes vides = 00 ; minutes sans heures = refus du serveur
+      // minutes vides = 00 ; minutes sans heures = refus de fiche.js
       const h = el.querySelector("[data-h]").value.trim();
       const m = el.querySelector("[data-m]").value.trim();
       r.champs[i] = h || m ? `${h}:${(m || "0").padStart(2, "0")}` : "";
@@ -1663,11 +1663,11 @@ function majIndices() {
   });
 }
 
-// Enregistre l'étape affichée ; false si le serveur refuse (l'erreur s'affiche, on reste sur place)
+// Enregistre l'étape affichée ; false si fiche.js refuse (l'erreur s'affiche, on reste sur place)
 async function enregistrerEtape() {
   if (parcours.ecran !== "question") return true;
   const q = fiche.questions[parcours.i];
-  // Date à moitié remplie, nombre illisible : le navigateur rend une valeur vide, qui effacerait la réponse sans le dire
+  // Date à moitié remplie, nombre illisible : le champ rend une valeur vide, qui effacerait la réponse sans le dire
   const illisible = [...document.querySelectorAll("#pc-scene input")].find((x) => x.validity.badInput);
   if (illisible) {
     const c = q.champs[illisible.closest("[data-c]").dataset.c];

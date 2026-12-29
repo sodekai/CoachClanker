@@ -1,11 +1,12 @@
 {
   "name": "coach-marathon",
   "version": "1.0.0",
-  "description": "Application locale de préparation marathon pilotant Intervals.icu, avec coach IA (Claude)",
-  "main": "server.js",
+  "description": "Application de bureau de préparation marathon pilotant Intervals.icu, avec coach IA (Claude)",
+  "main": "main.js",
   "scripts": {
-    "start": "node --env-file=.env server.js",
-    "test": "node --test test/garde-fous.test.js test/contexte.test.js test/seances.test.js test/consignes.test.js test/serveur.test.js test/interface.test.js"
+    "start": "electron .",
+    "installer": "npm ci && node node_modules/electron/install.js",
+    "test": "node --test test/garde-fous.test.js test/contexte.test.js test/seances.test.js test/consignes.test.js test/api.test.js test/interface.test.js"
   },
   "repository": {
     "type": "git",
@@ -19,5 +20,8 @@
     "url": "https://github.com/sodekai/CoachClanker/issues"
   },
   "homepage": "https://github.com/sodekai/CoachClanker#readme",
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
 }

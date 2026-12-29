@@ -1,6 +1,6 @@
 # Coach Marathon (V2)
 
-Petite application locale pour piloter ta préparation sans passer par le site Intervals.icu.
+Petite application Windows pour piloter ta préparation sans passer par le site Intervals.icu.
 Elle lit et écrit dans ton compte Intervals.icu via son API officielle.
 
 ## Ce qu'elle fait
@@ -65,7 +65,7 @@ et la date : il ne connaît ni tes jours disponibles, ni ton autre sport, donc v
 et si elle te convient d'après tes sorties, ton ressenti et les séances voisines. Il ne la modifie pas : clique sur « Modifier la séance », ou passe par l'onglet Coach IA.
 Si tu as signalé une douleur ces 3 derniers jours, le rappel de repos s'affiche avant sa première réponse.
 
-Chaque question compte dans les limites de ton abonnement. La discussion n'est pas enregistrée : elle disparaît quand tu recharges la page.
+Chaque question compte dans les limites de ton abonnement. La discussion n'est pas enregistrée : elle disparaît quand tu fermes l'application.
 
 Il faut Claude Code installé et connecté une fois : dans un terminal, tape `claude auth login`.
 
@@ -95,12 +95,13 @@ Tests de l'application (sans appel payant ni accès à ton compte) : `npm test`.
 
 ## Installation (une seule fois)
 
-1. Node.js doit être installé (version 20.6 ou plus).
+1. Node.js doit être installé (version 22.12 ou plus).
 2. Dans ce dossier, ouvre le fichier `.env` avec le Bloc-notes.
 3. Remplace `colle-ta-cle-ici` par ta clé API Intervals.icu
    (Intervals.icu > Paramètres > Paramètres développeur > Clé API > view). Enregistre.
-
-4. Facultatif, seulement pour l'analyse automatique : installe Claude Code (https://code.claude.com) puis, dans un
+4. Double-clique sur `lancer.cmd` : la première fois, il installe la fenêtre de l'application (Electron, environ 160 Mo
+   à télécharger, dans le dossier `node_modules/`).
+5. Facultatif, seulement pour l'analyse automatique : installe Claude Code (https://code.claude.com) puis, dans un
    terminal, tape `claude auth login` et connecte-toi avec ton compte Claude (Pro, Max…). À faire une seule fois.
    Sans Claude Code, tout le reste de l'application fonctionne.
 
@@ -108,23 +109,24 @@ Ne partage jamais le fichier `.env`. Si tu penses que ta clé a fuité, régén�
 
 ## Lancement
 
-Double-clique sur `lancer.cmd`. Ton navigateur s'ouvre sur http://127.0.0.1:8787.
-Laisse la fenêtre noire ouverte pendant l'utilisation ; ferme-la pour arrêter.
+Double-clique sur `lancer.cmd`. Coach Marathon s'ouvre dans sa propre fenêtre, sans navigateur. Ferme-la pour arrêter.
+Si elle est déjà ouverte, elle repasse devant. Fermer la fenêtre arrête une analyse en cours, mais un envoi commencé vers
+Intervals.icu va au bout. Zoom : Ctrl et +, Ctrl et -, Ctrl et 0.
 
 ## Comment c'est construit
 
-- `server.js` : petit serveur local. Il garde la clé API, n'accepte que des actions précises
-  (liste blanche), et refuse les requêtes venant d'autres sites que l'application.
+- `main.js` : la fenêtre de l'application (Electron). Elle n'ouvre aucun port et ne peut afficher aucun autre site.
+- `api.js` : répond à l'interface. Il garde la clé API et n'accepte que des actions précises (liste blanche).
 - `coach-cli.js` : commandes en lecture seule utilisées par Claude (export du contexte, vérification d'une proposition).
 - `AGENTS.md` : l'entrée pour Claude (règles toujours actives, où aller pour chaque tâche). `CLAUDE.md` ne fait qu'y renvoyer.
 - `CONTEXT.md`, `etapes/`, `setup/` : le cycle de coaching, organisé selon la méthode ICM : un dossier par étape, chacun avec
   sa fiche `CONTEXT.md` (ce qu'elle lit, ce qu'elle fait, ce qu'elle écrit, et sa vérification).
   `_tools/links.py` vérifie que les liens et les chemins de ces fiches existent.
-- `coach.js` : le coach IA (contexte envoyé à Claude, lancement de Claude Code `claude -p`, garde-fous). Aucune dépendance à installer.
+- `coach.js` : le coach IA (contexte envoyé à Claude, lancement de Claude Code `claude -p`, garde-fous).
 - `public/seances.js` : la bibliothèque des types de séances (à quoi chacune sert, quand la placer, à quelle allure, modèle de déroulé),
   lue à la fois par l'onglet Séances et par les consignes du coach IA.
-- `test/` : tests du coach, du serveur et de l'interface, sur des données fictives.
-- `public/` : l'interface (HTML, CSS, JavaScript).
+- `test/` : tests du coach, de l'application et de l'interface, sur des données fictives.
+- `public/` : les écrans, affichés dans la fenêtre (HTML, CSS, JavaScript).
 - L'application ne stocke aucune donnée : tout est dans ton compte Intervals.icu. Seuls les fichiers du coach IA
   (dossier `coach-ia/`) restent sur ton PC.
 - Quand tu lances une analyse, un résumé de tes 4 dernières semaines (sorties et leurs commentaires, ressenti des 14 derniers jours, forme, séances prévues),

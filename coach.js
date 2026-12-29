@@ -689,7 +689,16 @@ function lecteurDirect(suivre) {
   };
 }
 
+const claudesEnCours = new Set();
+let fermeture = false;
+// L'application se ferme : une analyse que personne ne lira ne doit pas continuer à consommer l'abonnement.
+function arreterClaude() {
+  fermeture = true;
+  for (const p of claudesEnCours) p.kill();
+}
+
 function lancerClaude(args, entree, surSortie) {
+  if (fermeture) return Promise.reject(new Error("L'application se ferme."));
   const { spawn } = require("node:child_process");
   // Sans clé API dans son environnement, Claude Code utilise ta connexion à l'abonnement.
   const env = { ...process.env };
@@ -701,6 +710,7 @@ function lancerClaude(args, entree, surSortie) {
   return new Promise((resolve, reject) => {
     // Lancé dans un dossier vide : aucun réglage, script automatique ou connecteur d'un projet n'est chargé.
     const p = spawn(process.env.CLAUDE_BIN || "claude", args, { cwd: DOSSIER_CLAUDE, env, windowsHide: true });
+    claudesEnCours.add(p);
     let erreurs = "";
     const minuteur = setTimeout(() => { p.kill(); reject(new Error("Claude n'a pas répondu en 10 minutes : réessaie plus tard.")); }, DELAI_CLAUDE_MS);
     p.stdout.setEncoding("utf8"); // sinon un caractère accentué coupé entre deux morceaux est abîmé
@@ -708,12 +718,13 @@ function lancerClaude(args, entree, surSortie) {
     p.stdout.on("data", surSortie);
     p.stderr.on("data", (d) => { erreurs += d; });
     p.on("error", (e) => {
+      claudesEnCours.delete(p);
       clearTimeout(minuteur);
       reject(e.code === "ENOENT"
         ? new Error("Claude Code est introuvable : installe-le (https://code.claude.com), puis connecte-toi avec « claude auth login » (voir LISEZMOI.md).")
         : e);
     });
-    p.on("close", (code) => { clearTimeout(minuteur); resolve({ code, erreurs }); });
+    p.on("close", (code) => { claudesEnCours.delete(p); clearTimeout(minuteur); resolve({ code, erreurs }); });
     p.stdin.on("error", () => {}); // Claude s'est arrêté avant d'avoir tout lu : « close » donne la vraie erreur
     p.stdin.end(entree);
   });
@@ -1355,7 +1366,7 @@ async function contextePrevue(intervals, id) {
 function lireEchanges(echanges) {
   if (!Array.isArray(echanges) || echanges.length > ECHANGES_MAX ||
     !echanges.every((e) => e && ["coureur", "coach"].includes(e.de) && typeof e.texte === "string" && e.texte.length <= ECHANGE_MAX)) {
-    throw new Error("Échanges illisibles : recharge la page.");
+    throw new Error("Échanges illisibles : ferme l'application puis rouvre-la.");
   }
   return echanges;
 }
@@ -1553,4 +1564,4 @@ async function appliquerSelection(intervals, p, indices) {
   return { resultats };
 }
 
-module.exports = { MODELES, EFFORTS, MODELE_DEFAUT, EFFORT_DEFAUT, lecteurDirect, SEANCES, lireDateCourse, semainesAvant, SCHEMA, schemaPour, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, propositionValable, proposer, discuterSortie, discuterPrevue, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, signaleDouleur, estimerKm, construireContexte, propositionDouleur };
+module.exports = { arreterClaude, MODELES, EFFORTS, MODELE_DEFAUT, EFFORT_DEFAUT, lecteurDirect, SEANCES, lireDateCourse, semainesAvant, SCHEMA, schemaPour, SYSTEM, DOSSIER_IA, FICHIER_PROPOSITION, propositionValable, proposer, discuterSortie, discuterPrevue, appliquer, appliquerGardeFous, verifierSelection, controlerSemaines, intensiteDetectee, signaleDouleur, estimerKm, construireContexte, propositionDouleur };

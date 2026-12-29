@@ -10,6 +10,10 @@ if not exist ".env" (
   pause
   exit /b 1
 )
+set "FENETRE=node_modules\electron\dist\electron.exe"
+if exist "%FENETRE%" goto ouvrir
+
+rem Premiere utilisation : la fenetre de l'application (Electron) n'est pas encore installee
 where node >nul 2>nul
 if errorlevel 1 (
   echo.
@@ -18,21 +22,33 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-rem Version 20.6 ou plus : avant, node ne sait pas lire le fichier .env
+rem Version 22.12 ou plus : demandee par l'installation d'Electron
 set "NODE_OK="
 for /f "tokens=1,2 delims=v." %%a in ('node -v') do (
-  if %%a GTR 20 set "NODE_OK=1"
-  if %%a EQU 20 if %%b GEQ 6 set "NODE_OK=1"
+  if %%a GTR 22 set "NODE_OK=1"
+  if %%a EQU 22 if %%b GEQ 12 set "NODE_OK=1"
 )
 if not defined NODE_OK (
   echo.
-  echo Ta version de Node.js est trop ancienne : il faut la 20.6 ou plus.
+  echo Ta version de Node.js est trop ancienne : il faut la 22.12 ou plus.
   echo Installe la version LTS depuis https://nodejs.org puis relance.
   echo.
   pause
   exit /b 1
 )
-rem La page est ouverte par server.js, une fois le serveur pret
-set "OUVRIR_NAVIGATEUR=1"
-node --env-file=.env server.js
-pause
+echo.
+echo Premiere utilisation : installation de la fenetre de l'application, environ 160 Mo a telecharger.
+echo.
+call npm run installer
+if not exist "%FENETRE%" (
+  echo.
+  echo L'installation n'a pas abouti. Verifie ta connexion internet puis relance.
+  echo.
+  pause
+  exit /b 1
+)
+
+:ouvrir
+rem Heritee de certains outils, cette variable empecherait la fenetre de s'ouvrir
+set "ELECTRON_RUN_AS_NODE="
+start "" "%FENETRE%" .

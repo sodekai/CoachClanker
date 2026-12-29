@@ -1,4 +1,4 @@
-// Tests de l'interface sans navigateur : public/app.js est chargé avec une page factice.
+// Tests de l'interface sans fenêtre : public/app.js est chargé avec une page factice.
 // Données fictives. Lancement : node test/interface.test.js
 require("./sans-fiche");
 const assert = require("node:assert");
@@ -14,7 +14,7 @@ function element() {
   };
 }
 
-// Une page neuve ; repondre(methode, chemin, corps) simule le serveur local
+// Une page neuve ; repondre(methode, chemin, corps) simule api.js
 function ouvrir(repondre = () => []) {
   const elements = {};
   const appels = [];
@@ -148,7 +148,7 @@ test("coach : ancienne séance pas retirée, réessayer termine sans créer de s
     const p = ouvrir(cal.repondre);
     await pause();
     await p.lire('runCoach("fichier")');
-    cal.pannes = 2; // le serveur essaie deux fois
+    cal.pannes = 2; // l'application essaie deux fois
     await p.lire("applyCoach()");
     assert.match(p.lire("coach.bilan.rates[0].echec"), /Applique de nouveau ce changement/);
     assert.equal(cal.seances.length, 2);
@@ -378,7 +378,7 @@ test("fenêtre de confirmation : seul le bouton d'action confirme ; un refus n'e
   const p = ouvrir();
   await pause();
   p.lire(`d = $("#confirm-dialog"); d.addEventListener = (t, f) => { if (t === "close") fermer = f; }; d.showModal = () => {};
-    confirm = () => { throw new Error("pop-up du navigateur"); };
+    confirm = () => { throw new Error("pop-up du système"); };
     essai = (valeur) => { const r = confirmer({ titre: "Envoyer ?", ok: "Envoyer" }); if (valeur) d.returnValue = valeur; fermer(); return r; };`);
   assert.equal(await p.lire('essai("oui")'), true);
   assert.equal(await p.lire('essai("non")'), false);

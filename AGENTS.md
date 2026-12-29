@@ -1,6 +1,6 @@
 # Coach Marathon - entrée pour Claude
 
-Application locale qui pilote le compte Intervals.icu du coureur, et cycle de coaching où Claude prépare les ajustements de ses séances. Ce qui sort d'ici : une proposition vérifiée par les garde-fous ; c'est le coureur qui l'applique, dans l'application.
+Application de bureau (Electron) qui pilote le compte Intervals.icu du coureur, et cycle de coaching où Claude prépare les ajustements de ses séances. Ce qui sort d'ici : une proposition vérifiée par les garde-fous ; c'est le coureur qui l'applique, dans l'application.
 
 Réponds en français, simplement et sans jargon technique. Le dépôt suit la méthode ICM ([icm-architect](https://github.com/RinDig/icm-architect)) : un dossier par étape, chacun avec sa fiche `CONTEXT.md` (ce qu'elle lit, ce qu'elle fait, ce qu'elle écrit, et sa vérification).
 
@@ -32,11 +32,11 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 | `_shared/semaines/` | une fiche libellée par semaine type à 3, 4 ou 5 sorties : preuves sur la fréquence, prérequis, la semaine du lundi au dimanche dans chaque phase ; liste dans `_index.md`. Seule celle à 3 sorties est programmable sous les règles actuelles |
 | `_templates/` | les modèles d'une nouvelle fiche de séance, de méthode ou de semaine |
 | `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
-| `server.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
+| `main.js` (la fenêtre), `api.js`, `coach.js`, `coach-cli.js`, `public/`, `test/` | le code de l'application |
 | `public/seances.js` | la bibliothèque des types de séances (intérêt, quand, allure, modèle), lue par l'interface et par les consignes du coach |
 | `LISEZMOI.md` | le mode d'emploi du coureur |
 
-Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd` et les `require` en dépendent (exception voulue).
+Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd` et les `require` en dépendent, et l'application lit `coach-ia/` à côté de son code : elle n'est donc pas empaquetée en `.exe` (exception voulue).
 
 ## Où aller selon la tâche
 

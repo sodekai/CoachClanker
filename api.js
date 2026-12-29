@@ -1,36 +1,25 @@
-// Coach Marathon - serveur local
-// Rôle : servir l'interface (dossier public/) et relayer vers l'API Intervals.icu
-// en ajoutant la clé API. La clé reste ici, côté serveur : le navigateur ne la voit jamais.
-//
-// Lancement : node --env-file=.env server.js   (ou double-clic sur lancer.cmd)
+// Coach Marathon - cœur de l'application
+// Rôle : répondre aux demandes de l'interface (dossier public/) et les relayer vers l'API Intervals.icu en ajoutant
+// la clé API. La clé reste ici : l'interface ne la voit jamais. Aucun port n'est ouvert : la fenêtre (main.js) appelle
+// directement repondre(), qui ne dépend pas d'Electron (les tests l'appellent aussi).
 
-const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 const coach = require("./coach");
 const fiche = require("./fiche");
 
-const PORT = Number(process.env.PORT || 8787);
-const ADRESSE = `http://127.0.0.1:${PORT}`;
-const HOST = "127.0.0.1"; // uniquement accessible depuis ce PC
+const HOTE = "app"; // l'adresse interne de l'interface : coach://app/
 const API_KEY = process.env.INTERVALS_API_KEY;
 const API_BASE = "https://intervals.icu/api/v1";
 const PUBLIC_DIR = path.join(__dirname, "public");
 
 if (!API_KEY || API_KEY.includes("colle-ta-cle")) {
-  console.error(
-    "\n[ERREUR] Clé API Intervals.icu absente.\n" +
+  throw new Error(
+    "Clé API Intervals.icu absente.\n\n" +
       "1. Copie le fichier .env.example en .env\n" +
       "2. Dans .env, remplace la valeur de INTERVALS_API_KEY par ta clé\n" +
-      "   (Intervals.icu > Paramètres > Paramètres développeur > Clé API)\n"
+      "   (Intervals.icu > Paramètres > Paramètres développeur > Clé API)"
   );
-  process.exit(1);
-}
-
-if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
-  console.error("\n[ERREUR] La valeur PORT du fichier .env est invalide : mets un nombre, par exemple 8787.\n");
-  process.exit(1);
 }
 
 const AUTH = "Basic " + Buffer.from("API_KEY:" + API_KEY).toString("base64");
@@ -39,7 +28,7 @@ const AUTH = "Basic " + Buffer.from("API_KEY:" + API_KEY).toString("base64");
 
 const DELAI_MS = 30 * 1000; // au-delà, on considère qu'Intervals.icu ne répond pas
 
-// Erreur montrée au coureur, avec le code HTTP à renvoyer à l'interface.
+// Erreur montrée au coureur, avec le code à renvoyer à l'interface.
 const erreur = (statut, message) => Object.assign(new Error(message), { statut });
 
 async function intervals(method, apiPath, body) {
@@ -162,7 +151,7 @@ function workoutBody(b) {
 }
 
 // ---------- Routes autorisées (liste blanche) ----------
-// Chaque route locale correspond à un seul appel Intervals, jamais de relais générique.
+// Chaque route correspond à un seul appel Intervals, jamais de relais générique.
 
 const routes = [
   ["GET", /^\/api\/athlete$/, () => intervals("GET", "/athlete/0")],
@@ -268,7 +257,7 @@ const routes = [
   ],
 
   // Coach IA : propose des ajustements (rien n'est modifié), puis applique ceux que tu as cochés.
-  // Avec { direct: true }, la réflexion et la réponse de Claude arrivent au fil de l'eau (voir envoyerEnDirect).
+  // Avec { direct: true }, la réflexion et la réponse de Claude arrivent au fil de l'eau (voir enDirect).
   ["POST", /^\/api\/coach\/propose$/, async (m, q, body) => (body.direct === true
     ? { direct: (suivre) => coach.proposer(intervalsCoach, { suivre, modele: body.modele, effort: body.effort, suite: body.suite }) }
     : { status: 200, data: await coach.proposer(intervalsCoach, { modele: body.modele, effort: body.effort, suite: body.suite }) })],
@@ -294,146 +283,102 @@ const MIME = {
   ".ico": "image/x-icon",
 };
 
-function serveStatic(req, res, pathname) {
+// Posées sur toutes les réponses : la page ne charge et n'exécute que ses propres fichiers.
+const PROTECTIONS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+};
+
+const reponse = (status, type, corps) => new Response(corps, { status, headers: { ...PROTECTIONS, "Content-Type": type } });
+// 204 et 304 n'acceptent aucun corps, et l'interface attend du JSON.
+const json = (status, obj) => reponse(status === 204 || status === 304 ? 200 : status, "application/json; charset=utf-8", JSON.stringify(obj));
+
+async function fichier(pathname) {
   const rel = pathname === "/" ? "index.html" : pathname.slice(1);
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
-  if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, { error: "Interdit" });
-  fs.readFile(file, (err, buf) => {
-    if (err) return send(res, 404, { error: "Introuvable" });
-    res.writeHead(200, {
-      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
-      "Cache-Control": "no-store",
-    });
-    res.end(buf);
-  });
-}
-
-function send(res, status, obj) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(obj));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return json(403, { error: "Interdit" });
+  try {
+    return reponse(200, MIME[path.extname(file)] || "application/octet-stream", await fs.promises.readFile(file));
+  } catch { return json(404, { error: "Introuvable" }); }
 }
 
 // Une ligne JSON par événement ; la dernière est { type: "fin", data } ou { type: "erreur", error }.
-async function envoyerEnDirect(res, travail) {
-  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
-  const envoyer = (o) => { if (!res.destroyed) res.write(JSON.stringify(o) + "\n"); }; // page fermée : plus rien à envoyer
-  try { envoyer({ type: "fin", data: await travail(envoyer) }); } catch (e) { envoyer({ type: "erreur", error: e.message }); }
-  res.end();
+function enDirect(travail) {
+  const encodeur = new TextEncoder();
+  let ferme = false; // page fermée : plus rien à envoyer
+  return reponse(200, "application/x-ndjson; charset=utf-8", new ReadableStream({
+    start(flux) {
+      const envoyer = (o) => { if (!ferme) flux.enqueue(encodeur.encode(JSON.stringify(o) + "\n")); };
+      // Pas attendu : le flux doit être lisible dès le premier événement.
+      (async () => {
+        try { envoyer({ type: "fin", data: await travail(envoyer) }); } catch (e) { envoyer({ type: "erreur", error: e.message }); }
+        if (!ferme) flux.close();
+      })();
+    },
+    cancel() { ferme = true; },
+  }));
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on("data", (c) => {
-      size += c.length;
-      if (size > 64 * 1024) reject(erreur(413, "Requête trop volumineuse")); // la suite est ignorée, sans être gardée
-      else chunks.push(c);
-    });
-    req.on("end", () => {
-      const raw = Buffer.concat(chunks).toString("utf8");
-      if (!raw) return resolve({});
-      let corps = null;
-      try { corps = JSON.parse(raw); } catch { /* refusé ci-dessous */ }
-      if (!corps || typeof corps !== "object" || Array.isArray(corps)) return reject(new Error("JSON invalide"));
-      resolve(corps);
-    });
-    req.on("error", reject);
-  });
+async function lireCorps(demande) {
+  const octets = Buffer.from(await demande.arrayBuffer());
+  if (octets.length > 64 * 1024) throw erreur(413, "Requête trop volumineuse");
+  if (!octets.length) return {};
+  let corps = null;
+  try { corps = JSON.parse(octets.toString("utf8")); } catch { /* refusé ci-dessous */ }
+  if (!corps || typeof corps !== "object" || Array.isArray(corps)) throw new Error("JSON invalide");
+  return corps;
 }
 
-// ---------- Serveur ----------
+// ---------- Réponse à une demande de l'interface ----------
 
-const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
-const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
-
-// Posées sur toutes les réponses : pas d'affichage dans la page d'un autre site (clics piégés), pas de lecture par lui.
-const PROTECTIONS = {
-  "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
-  "Content-Security-Policy": "frame-ancestors 'none'",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
-
-async function traiter(req, res) {
-  for (const [nom, valeur] of Object.entries(PROTECTIONS)) res.setHeader(nom, valeur);
-
-  // Protection : on ne répond qu'aux pages de l'application elle-même.
-  // Empêche un site web ouvert dans ton navigateur d'agir sur ton compte via ce serveur.
-  if (!ALLOWED_HOSTS.has(req.headers.host || "")) return send(res, 403, { error: "Hôte refusé" });
-
-  let url;
-  try { url = new URL(req.url, `http://${req.headers.host}`); } catch { return send(res, 400, { error: "Adresse invalide" }); }
-  const isApi = url.pathname.startsWith("/api/");
-
-  if (!isApi) {
-    if (req.method !== "GET") return send(res, 405, { error: "Méthode non autorisée" });
-    return serveStatic(req, res, url.pathname);
+async function traiter(demande) {
+  const url = new URL(demande.url);
+  const { method } = demande;
+  if (url.host !== HOTE) return json(403, { error: "Hôte refusé" });
+  if (!url.pathname.startsWith("/api/")) {
+    return method === "GET" ? fichier(url.pathname) : json(405, { error: "Méthode non autorisée" });
   }
-
-  // Écriture : l'origine est obligatoire. Lecture : le navigateur ne l'envoie pas toujours, mais il dit si la demande
-  // vient d'un autre site (Sec-Fetch-Site), qui pourrait sinon épuiser les appels permis par Intervals.icu.
-  const origin = req.headers.origin;
-  const provenance = req.headers["sec-fetch-site"] || "none";
-  if ((req.method !== "GET" || origin) && !ALLOWED_ORIGINS.has(origin || "") || !["same-origin", "none"].includes(provenance)) {
-    return send(res, 403, { error: "Origine refusée" });
-  }
-  if (req.method !== "GET" && req.method !== "DELETE" && !String(req.headers["content-type"] || "").includes("application/json")) {
-    return send(res, 415, { error: "JSON attendu" });
-  }
-
-  for (const [method, re, handler] of routes) {
-    if (req.method !== method) continue;
+  for (const [methode, re, handler] of routes) {
+    if (method !== methode) continue;
     const m = url.pathname.match(re);
     if (!m) continue;
     try {
-      const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
+      const body = method === "GET" || method === "DELETE" ? {} : await lireCorps(demande);
       const r = await handler(m, url.searchParams, body);
-      if (r.direct) return await envoyerEnDirect(res, r.direct);
-      if (refus(r)) return send(res, r.status, { error: refus(r) });
+      if (r.direct) return enDirect(r.direct);
+      if (refus(r)) return json(r.status, { error: refus(r) });
       if (r.status >= 400 && !(r.data && (r.data.error || r.data.message))) {
-        return send(res, r.status, { error: `Intervals.icu a répondu une erreur (${r.status}) : réessaie dans un moment` });
+        return json(r.status, { error: `Intervals.icu a répondu une erreur (${r.status}) : réessaie dans un moment` });
       }
-      return send(res, r.status, r.data ?? {});
+      return json(r.status, r.data ?? {});
     } catch (e) {
-      if (e.statut === 413) res.setHeader("Connection", "close"); // n'attend pas la fin de l'envoi
-      return send(res, e.statut || 400, { error: e.message });
+      return json(e.statut || 400, { error: e.message });
     }
   }
-  return send(res, 404, { error: "Route inconnue" });
+  return json(404, { error: "Route inconnue" });
 }
 
-const server = http.createServer((req, res) => {
+const enCours = new Set(); // demandes qui peuvent écrire (calendrier, ressenti, fiche)
+
+function repondre(demande) {
   // Une erreur imprévue sur une demande ne doit jamais arrêter l'application.
-  traiter(req, res).catch((e) => {
+  const p = traiter(demande).catch((e) => {
     console.error("[ERREUR]", e.message);
-    if (res.headersSent) res.destroy();
-    else send(res, 500, { error: "Erreur interne de l'application" });
+    return json(500, { error: "Erreur interne de l'application" });
   });
-});
-
-// Demandé par lancer.cmd : la page s'ouvre une fois le serveur prêt, sur le bon port.
-function ouvrirNavigateur() {
-  if (process.env.OUVRIR_NAVIGATEUR !== "1") return;
-  spawn("cmd", ["/c", "start", "", ADRESSE], { stdio: "ignore", windowsHide: true }).on("error", () => {});
+  if (demande.method !== "GET") {
+    enCours.add(p);
+    p.then(() => enCours.delete(p));
+  }
+  return p;
 }
 
-server.on("error", (e) => {
-  if (e.code === "EADDRINUSE") {
-    console.error(
-      `\n[ERREUR] Le port ${PORT} est déjà utilisé : l'application est sans doute déjà lancée.\n` +
-        `Ouvre ${ADRESSE}, ou ferme l'autre fenêtre puis relance.\n` +
-        "Si c'est un autre programme, change PORT dans le fichier .env.\n"
-    );
-    ouvrirNavigateur();
-  } else {
-    console.error(`\n[ERREUR] Impossible de lancer l'application sur le port ${PORT} : ${e.message}\n`);
-  }
-  process.exitCode = 1;
-});
+// À la fermeture : l'analyse de Claude est arrêtée, mais un envoi commencé va au bout. Coupé au milieu,
+// il laisserait une séance retirée du calendrier et pas encore recréée.
+async function terminer() {
+  coach.arreterClaude();
+  while (enCours.size) await Promise.all(enCours);
+}
 
-server.listen(PORT, HOST, () => {
-  console.log(`\nCoach Marathon est lancé : ${ADRESSE}`);
-  console.log("Laisse cette fenêtre ouverte pendant que tu utilises l'application. Ctrl+C pour arrêter.\n");
-  ouvrirNavigateur();
-});
+module.exports = { repondre, terminer, HOTE };
