@@ -43,7 +43,7 @@ globalThis.fetch = async (url, o = {}) => {
   }
   const json = (x) => new Response(JSON.stringify(x), { status: 200 });
   if (method !== "GET") return json({ id: 99 });
-  if (chemin.includes("/activities")) return json([]);
+  if (chemin.includes("/activities")) return json(s.activities || []);
   if (chemin.includes("/wellness")) return json(s.wellness || []);
   if (chemin.includes("/events")) return json(s.events || []);
   return json({});
@@ -218,6 +218,18 @@ test("ressenti lu : la douleur écrite en commentaire est signalée à la page, 
   assert.deepEqual(r.json.map((w) => w.douleur_commentaire), [true, false, false]);
 });
 
+test("sortie : commentaire enregistré, effacé, refusé s'il est trop long ; la douleur est signalée à la page", async () => {
+  scenario({ activities: [{ id: "i1", description: "mollet douloureux" }, { id: "i2", description: "très bien" }, { id: "i3" }] });
+  const r = await appel("GET", "/api/activities?oldest=2027-01-01&newest=2027-01-03");
+  assert.deepEqual(r.json.map((a) => a.douleur_commentaire), [true, false, false]);
+  scenario();
+  assert.equal((await appel("PUT", "/api/activity/i1", { corps: { description: "vent de face", feel: 2 } })).statut, 200);
+  assert.equal((await appel("PUT", "/api/activity/i1", { corps: { description: "" } })).statut, 200);
+  const long = await appel("PUT", "/api/activity/i1", { corps: { description: "a".repeat(4001) } });
+  assert.match(long.json.error, /trop long/);
+  assert.deepEqual(appels(), ['PUT /activity/i1 {"feel":2,"description":"vent de face"}', 'PUT /activity/i1 {"description":""}']);
+});
+
 test("coach : une proposition mal formée ou sans analyse est refusée", async () => {
   scenario();
   for (const p of ["null", { analyse: "Bilan.", ajustements: [null] }, { analyse: " ", ajustements: [] }]) {
@@ -244,6 +256,67 @@ test("coach : Claude Code qui se ferme aussitôt n'arrête pas le serveur", asyn
   const r = await appel("POST", "/api/coach/propose", { corps: {} });
   assert.match(r.json.error, /Claude Code a échoué/);
   assert.equal((await appel("GET", "/")).statut, 200);
+});
+
+test("coach en direct : les étapes arrivent d'abord, puis l'erreur claire en dernière ligne", async () => {
+  scenario();
+  const r = await appel("POST", "/api/coach/propose", { corps: { direct: true } });
+  assert.match(r.entetes["content-type"], /ndjson/);
+  const lignes = r.texte.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lignes[0].type, "etape");
+  assert.equal(lignes.at(-1).type, "erreur");
+  assert.match(lignes.at(-1).error, /Claude Code a échoué/);
+});
+
+test("discussion sur une sortie : lecture seule, ressenti vérifié, erreur claire", async () => {
+  scenario();
+  assert.match((await appel("POST", "/api/activity/i1/coach", { corps: { message: "Alors ?", ressenti: { feel: 9 } } })).json.error, /1 à 5/);
+  assert.deepEqual(appels(), []);
+  const r = await appel("POST", "/api/activity/i1/coach", { corps: { message: "Alors ?" } });
+  assert.match(r.texte.trim().split("\n").at(-1), /"erreur".*introuvable/);
+  assert.ok(appels().length > 0 && appels().every((l) => l.startsWith("GET ")));
+});
+
+test("question sur une séance à venir : lecture seule, erreur claire", async () => {
+  scenario();
+  assert.equal((await appel("POST", "/api/events/abc/coach", { corps: { message: "Alors ?" } })).statut, 404);
+  assert.match((await appel("POST", "/api/events/12/coach", { corps: { message: " " } })).texte, /"erreur".*Écris ta question/);
+  assert.deepEqual(appels(), []);
+  const r = await appel("POST", "/api/events/12/coach", { corps: { message: "À quoi sert-elle ?" } });
+  assert.match(r.texte.trim().split("\n").at(-1), /"erreur".*introuvable/);
+  assert.ok(appels().length > 0 && appels().every((l) => l.startsWith("GET ")));
+});
+
+test("coach : modèle et effort, seulement ceux de la liste, la même sur la page", async () => {
+  const c = require("../coach");
+  const page = fs.readFileSync(path.join(RACINE, "public", "index.html"), "utf8");
+  for (const [id, liste, defaut] of [["coach-modele", c.MODELES, c.MODELE_DEFAUT], ["coach-effort", c.EFFORTS, c.EFFORT_DEFAUT]]) {
+    const select = page.match(new RegExp(`<select id="${id}">([^]*?)</select>`))[1];
+    assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), liste);
+    assert.equal(select.match(/value="([^"]+)" selected/)[1], defaut);
+  }
+  scenario();
+  for (const corps of [{ modele: "--dangereux" }, { effort: "énorme" }, { modele: 3 }]) {
+    const r = await appel("POST", "/api/coach/propose", { corps });
+    assert.equal(r.statut, 400);
+    assert.match(r.json.error, /inconnu/);
+  }
+  assert.equal(appels().length, 0, "refusé avant tout appel");
+});
+
+test("coach en direct : réflexion et réponse lues au fil de l'eau, même coupées au milieu d'une ligne", () => {
+  const recus = [];
+  const l = require("../coach").lecteurDirect((e) => recus.push(e));
+  const ev = (event) => JSON.stringify({ type: "stream_event", event }) + "\n";
+  const flux = "avertissement\n" + ev({ type: "content_block_start", content_block: { type: "thinking" } }) +
+    ev({ type: "content_block_delta", delta: { type: "thinking_delta", thinking: "Je compare." } }) +
+    ev({ type: "content_block_delta", delta: { type: "signature_delta", signature: "x" } }) +
+    ev({ type: "content_block_start", content_block: { type: "tool_use" } }) +
+    ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{\"analyse" } }) +
+    JSON.stringify({ type: "result", structured_output: { analyse: "Bilan." } });
+  for (let i = 0; i < flux.length; i += 7) l.lire(flux.slice(i, i + 7));
+  assert.deepEqual(recus, [{ type: "reflexion", texte: "\n\n" }, { type: "reflexion", texte: "Je compare." }, { type: "reponse_debut" }, { type: "reponse", texte: "{\"analyse" }]);
+  assert.equal(l.resultat().structured_output.analyse, "Bilan.");
 });
 
 test("fiche : un envoi sans réponses est refusé et n'efface rien", async () => {

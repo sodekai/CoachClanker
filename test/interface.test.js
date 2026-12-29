@@ -224,6 +224,259 @@ test("fiche : enregistrement refusé, on peut quand même fermer le plein écran
   assert.equal(p.el("#parcours").hidden, true);
 });
 
+test("fiche : une valeur trop basse est commentée sous le champ, et le commentaire disparaît une fois corrigée", async () => {
+  const p = ouvrir();
+  await pause();
+  const champ = { label: "Plus longue sortie envisagée", type: "nombre", unite: "km", min: 10, max: 45 };
+  p.lire(`fiche = { questions: [{ n: 4, champs: [${JSON.stringify(champ)}] }] }; parcours.i = 0; saisie = ""; lireEtape = () => ({ champs: [saisie], texte: "" })`);
+  const affiche = (v) => { p.lire(`saisie = "${v}"; majIndices()`); return p.el('#pc-scene [data-indice="0"]').textContent; };
+  assert.equal(affiche("3"), "Trop bas : mets au moins 10 km.");
+  assert.equal(affiche("9,5"), "Trop bas : mets au moins 10 km.");
+  assert.equal(affiche("10"), "", "le minimum est accepté");
+  assert.equal(affiche("25"), "");
+  assert.equal(affiche(""), "", "champ vide : rien à dire");
+});
+
+test("fiche : conseil selon la distance de la course, sur les vraies questions", async () => {
+  const p = ouvrir();
+  await pause();
+  const questions = require("../fiche").lireQuestions(fs.readFileSync(path.join(__dirname, "..", "setup", "questionnaire.md"), "utf8"));
+  p.lire(`fiche = { questions: ${JSON.stringify(questions)} }; parcours.i = fiche.questions.findIndex((q) => q.n === 4); saisie = []; lireEtape = () => ({ champs: saisie, texte: "" })`);
+  const affiche = (distance, volume, sortie) => {
+    p.lire(`parcours.brouillon = ${JSON.stringify(distance ? { 1: { champs: ["", distance, "", ""], texte: "" } } : {})}; saisie = ["${volume}", "${sortie}"]; majIndices()`);
+    return [0, 1].map((i) => p.el(`#pc-scene [data-indice="${i}"]`).textContent);
+  };
+  const [volume, sortie] = affiche("marathon", "30", "10");
+  assert.match(volume, /^C'est peu pour un marathon : vise plutôt 40 km par semaine\./);
+  assert.match(sortie, /^C'est peu pour un marathon : vise plutôt 25 km, sans dépasser 3 h\./);
+  assert.deepEqual(affiche("marathon", "40", "25"), ["", ""], "au repère : rien à dire");
+  assert.match(affiche("semi-marathon", "30", "17")[1], /semi-marathon : vise plutôt 18 km\./);
+  assert.match(affiche("10 km", "15", "12")[0], /10 km : vise plutôt 20 km par semaine\./);
+  assert.match(affiche("marathon", "40", "3")[1], /^Trop bas/, "sous le minimum : le refus passe avant le conseil");
+  assert.deepEqual(affiche("autre", "10", "10"), ["", ""]);
+  assert.deepEqual(affiche("", "10", "10"), ["", ""], "course inconnue : pas de conseil inventé");
+});
+
+test("coach en direct : le brouillon se lit à chaque caractère, sans jamais planter", async () => {
+  const p = ouvrir();
+  await pause();
+  const json = JSON.stringify({ analyse: "Bilan \"prudent\"\nà {suivre}", ajustements: [{ action: "ajouter", nom: "Footing {doux}", raison: "Dit \"facile\"." }, { action: "garder", nom: "Test" }] });
+  const lire = (t) => p.lire(`lireBrouillon(${JSON.stringify(t)})`);
+  for (let i = 0; i <= json.length; i++) lire(json.slice(0, i));
+  assert.equal(lire(json.slice(0, 18)).analyse, "Bilan ");
+  assert.equal(lire(json).analyse, 'Bilan "prudent"\nà {suivre}');
+  assert.equal(lire(json.slice(0, -5)).ajustements.length, 1, "un ajustement incomplet attend");
+  assert.deepEqual([...lire(json).ajustements].map((a) => a.nom), ["Footing {doux}", "Test"]);
+});
+
+test("coach en direct : les événements sont suivis, puis la fin est rendue ; coupure et erreur sont dites", async () => {
+  const p = ouvrir();
+  await pause();
+  p.lire("globalThis.essai = async (morceaux) => { const vus = []; fetch = async () => ({ ok: true, body: { getReader: () => ({ read: async () => (morceaux.length ? { value: morceaux.shift() } : { done: true }) }) } }); TextDecoder = class { decode(x) { return x; } }; try { return { vus, fin: await apiDirect('/x', {}, (e) => vus.push(e.texte)) }; } catch (e) { return { vus, erreur: e.message }; } }");
+  const essai = (m) => p.lire(`essai(${JSON.stringify(m)})`);
+  const a = await essai(['{"type":"reflexion","tex', 'te":"Je lis"}\n{"type":"fin","data":{"id":"z"}}\n']);
+  assert.equal(a.vus[0], "Je lis");
+  assert.equal(a.fin.id, "z");
+  assert.equal((await essai(['{"type":"erreur","error":"limite atteinte"}\n'])).erreur, "limite atteinte");
+  assert.match((await essai([])).erreur, /ne répond plus/);
+});
+
+test("coach : le bouton d'envoi compte les séances cochées, et reste grisé quand il n'y a rien à envoyer", async () => {
+  const p = ouvrir();
+  await pause();
+  p.lire(`bouton = {}; document.querySelectorAll = (s) => (s === ".coach-envoi" ? [bouton] : []);
+    essai = (champs) => { Object.assign(coach, { occupe: false, perime: false, prop: null }, champs); majEnvoi(); return [bouton.disabled, bouton.textContent]; };
+    deux = { changes: [{ ok: true, choisi: true }, { ok: true, choisi: true }, { ok: true, choisi: false }, { ok: false, choisi: true }, { ok: true, choisi: true, applique: true }] }`);
+  assert.deepEqual([...p.lire("essai({})")], [true, "Envoyer les séances dans Intervals.icu"], "pas encore de proposition");
+  assert.deepEqual([...p.lire("essai({ prop: deux })")], [false, "Envoyer les séances dans Intervals.icu (2)"]);
+  assert.equal(p.lire("essai({ prop: deux, perime: true })")[0], true, "données changées depuis");
+  assert.equal(p.lire("essai({ prop: deux, occupe: true })")[0], true, "analyse ou envoi en cours");
+});
+
+test("chat : la proposition est remplacée, une séance décochée le reste ; en cas d'échec, rien n'est perdu", async () => {
+  const p = ouvrir();
+  await pause();
+  p.lire(`seance = (nom, date, choisi) => ({ index: 0, action: "ajouter", event_id: 0, date, nom, description: "- 30m", ok: true, choisi, blocages: [], km: 5, raison: "", type: "footing" });
+    prop = (id, changes, echanges) => ({ id, aujourdhui: TODAY(), source: "claude", analyse: "Bilan.", etats: {}, semaines: [], changes, echanges });
+    coach.prop = prop("a", [seance("Footing", "2030-01-01", false), seance("Longue", "2030-01-06", true)], []);
+    ouvrirDirect = () => ({ suivre() {}, fermer() {} });
+    apiDirect = async (chemin, corps) => { envoi = corps; if (panne) throw new Error("Limite atteinte."); return prop("b", [seance("Footing", "2030-01-01"), seance("Longue", "2030-01-02")], [{ de: "coureur", texte: "<b>avance</b>" }, { de: "coach", texte: "C'est fait." }]); };
+    panne = true; coach.saisie = "avance";`);
+  await p.lire("demanderModification()");
+  assert.equal(p.lire("coach.prop.id"), "a");
+  assert.equal(p.lire("coach.saisie"), "avance", "la demande reste écrite");
+  assert.match(p.el("#coach-result").innerHTML, /Limite atteinte\. Ta proposition n(?:'|&#39;)a pas changé/);
+  p.lire("panne = false");
+  await p.lire("demanderModification()");
+  assert.equal(p.lire("JSON.stringify(envoi.suite)"), '{"id":"a","message":"avance"}');
+  assert.equal(p.lire("JSON.stringify(coach.prop.changes.map((c) => c.choisi))"), "[false,true]");
+  assert.equal(p.lire("coach.saisie"), "");
+  assert.match(p.el("#coach-result").innerHTML, /&lt;b&gt;avance[^]*C(?:'|&#39;)est fait/);
+});
+
+test("allures : proposées depuis la VMA de la fiche, puis affichées en min/km", async () => {
+  const p = ouvrir();
+  await pause();
+  const zone = (vma, tp) => {
+    p.lire(`fiche = { questions: [{ n: 7, champs: [{ label: "VMA", type: "nombre" }] }], reponses: ${JSON.stringify(vma ? { 7: { champs: [vma] } } : {})} }; state.settings = { threshold_pace: ${tp} }; renderAllures()`);
+    return p.el("#coach-allures").innerHTML;
+  };
+  const z = zone("12,5", null); // seuil 10,625 km/h
+  assert.match(z, /12,5 km\/h/);
+  assert.match(z, /seuil 5'39\/km/);
+  assert.match(z, /data-ms="2\.9514"/);
+  assert.match(zone("", null), /Donne ta VMA/);
+  assert.doesNotMatch(zone("12,5", 2.9514), /sans allure/);
+  assert.equal(p.lire('derouleEnClair("- 40m 74-81% Pace\\n- 8m 100% Pace\\n- Trot 2m")'), "- 40m 74-81% Pace (7'38 à 6'58/km)\n- 8m 100% Pace (5'39/km)\n- Trot 2m");
+  p.lire("state.settings = { threshold_pace: null }");
+  assert.equal(p.lire('derouleEnClair("- 40m 74-81% Pace")'), "- 40m 74-81% Pace");
+});
+
+test("test VMA : l'allure seuil monte d'un cran, seulement si le progrès est net, jamais au-dessus du test", async () => {
+  const p = ouvrir();
+  await pause();
+  const essai = (distance, tp) => {
+    p.lire(`state.settings = { threshold_pace: ${tp} }; $("#vma-dist").value = "${distance}"; renderVma()`);
+    const html = p.el("#vma-result").innerHTML;
+    return { html, boutons: [...html.matchAll(/class="(\w+)" data-ms="([\d.]+)"/g)].map((m) => [m[1], m[2]]) };
+  };
+  const seuil = (vma) => ((vma * 0.85) / 3.6).toFixed(4);
+  const regle = Number(seuil(12)); // réglage actuel : VMA de 12 km/h
+  const cran = (regle * 1.02).toFixed(4);
+  assert.deepEqual(essai(1250, null).boutons, [["primary", seuil(12.5)]], "première valeur : pas de limite");
+  const net = essai(1250, regle);
+  assert.deepEqual(net.boutons, [["primary", cran], ["ghost", seuil(12.5)]]);
+  assert.match(net.html, /Vrai progrès : \+0,5 km\/h[^]*dans 4 semaines au moins/);
+  assert.match(net.html, /Ce tableau montre les allures de ce test\. Tes séances suivent ton réglage actuel : seuil à 5'53\/km/);
+  assert.deepEqual(essai(1240, regle).boutons, [["ghost", cran]], "progrès pas net : rien de conseillé");
+  assert.match(essai(1240, regle).html, /Petit écart : \+0,4 km\/h[^]*nouveau test, garde tes allures/);
+  assert.deepEqual(essai(1210, regle).boutons, [["ghost", seuil(12.1)]], "le cran s'arrête au résultat du test");
+  assert.deepEqual(essai(1200, regle).boutons, [], "même résultat : rien à enregistrer");
+  assert.match(essai(1180, regle).html, /Petit écart : −0,2 km\/h/);
+  assert.deepEqual(essai(1130, regle).boutons, [["ghost", seuil(11.3)]], "une baisse n'est pas limitée");
+  assert.match(essai(1130, regle).html, /Test plus bas : −0,7 km\/h[^]*refais-le/);
+  p.lire('state.settings = null; $("#vma-dist").value = "1250"; renderVma()');
+  assert.match(p.el("#vma-result").innerHTML, /n'a pas pu être lu/);
+  assert.doesNotMatch(p.el("#vma-result").innerHTML, /data-ms/, "réglage inconnu : rien à enregistrer");
+});
+
+test("allure seuil enregistrée : le résultat est effacé, un second clic ne monte pas d'un autre cran", async () => {
+  const p = ouvrir((m, chemin) => (chemin === "/api/sport-settings" ? { threshold_pace: 2.89 } : []));
+  await pause();
+  p.lire('confirmer = async () => true; state.settings = { threshold_pace: 2.8333 }; $("#vma-dist").value = "1250"');
+  await p.lire('saveThreshold("2.8900")');
+  assert.deepEqual(p.appels.filter((a) => a.methode === "PUT").map((a) => a.corps), [{ threshold_pace: 2.89 }]);
+  assert.equal(p.el("#vma-dist").value, "");
+  assert.doesNotMatch(p.el("#vma-result").innerHTML, /data-ms/);
+  assert.match(p.el("#status").textContent, /^Allure seuil enregistrée\. Attends au moins 4 semaines/);
+  p.lire('state.settings = { threshold_pace: 2.8900 }');
+  await p.lire('saveThreshold("2.7000")');
+  assert.equal(p.el("#status").textContent, "Allure seuil enregistrée.", "une baisse : pas d'attente");
+});
+
+test("fenêtre de confirmation : seul le bouton d'action confirme ; un refus n'envoie rien", async () => {
+  const p = ouvrir();
+  await pause();
+  p.lire(`d = $("#confirm-dialog"); d.addEventListener = (t, f) => { if (t === "close") fermer = f; }; d.showModal = () => {};
+    confirm = () => { throw new Error("pop-up du navigateur"); };
+    essai = (valeur) => { const r = confirmer({ titre: "Envoyer ?", ok: "Envoyer" }); if (valeur) d.returnValue = valeur; fermer(); return r; };`);
+  assert.equal(await p.lire('essai("oui")'), true);
+  assert.equal(await p.lire('essai("non")'), false);
+  assert.equal(await p.lire('essai("")'), false, "Échap après un « oui » précédent");
+  p.lire('state.events = [{ id: 1, name: "Footing", start_date_local: "2030-01-01T00:00:00" }]; suite = deleteEvent(1); d.returnValue = "non"; fermer()');
+  await p.lire("suite");
+  assert.equal(p.appels.filter((a) => a.methode === "DELETE").length, 0);
+});
+
+test("sortie : seuls les changements partent ; un échec garde la fenêtre ouverte et le texte", async () => {
+  let panne = true;
+  const sortie = { id: "i1", type: "Run", name: "Footing <b>", start_date_local: jour(0) + "T08:00:00", distance: 10000, moving_time: 3600, average_cadence: 80, icu_rpe: 4 };
+  const p = ouvrir((m, chemin) => (m === "PUT" ? (panne ? { panne: 500, message: "réseau" } : {}) : chemin.startsWith("/api/activities") ? [sortie] : []));
+  await pause();
+  assert.match(p.el("#recent").innerHTML, /data-rate="i1"[^>]*>Footing &lt;b&gt;/);
+  p.lire('d = $("#rate-dialog"); d.showModal = () => { d.open = true; }; d.close = () => { d.open = false; }; openRate("i1")');
+  assert.match(p.el("#rate-infos").innerHTML, /160 pas\/min/);
+  p.el("#rate-comment").value = "vent de face";
+  await p.lire("saveRate()");
+  assert.deepEqual(p.appels.find((a) => a.methode === "PUT").corps, { description: "vent de face" });
+  assert.equal(p.lire("d.open"), true);
+  assert.equal(p.el("#rate-comment").value, "vent de face");
+  assert.match(p.el("#rate-erreur").textContent, /Enregistrement non confirmé : réseau/);
+  p.lire("confirmer = async () => false");
+  await p.lire("fermerSortie()");
+  assert.equal(p.lire("d.open"), true, "texte non enregistré : on demande avant de fermer");
+  panne = false;
+  await p.lire("saveRate()");
+  assert.equal(p.lire("d.open"), false);
+});
+
+test("douleur écrite dans une sortie : alerte, qui renvoie à la sortie", () => {
+  const p = ouvrir();
+  p.lire('state.activities = [{ type: "Run", start_date_local: TODAY() + "T08:00:00", description: "genou sensible", douleur_commentaire: true }]; renderAlert()');
+  assert.match(p.el("#alert-zone").innerHTML, /genou sensible[\s\S]*en cliquant sur la sortie/);
+  p.lire('state.activities[0].start_date_local = iso(addDays(new Date(), -3)) + "T08:00:00"; renderAlert()');
+  assert.equal(p.el("#alert-zone").innerHTML, "");
+});
+
+test("discussion : la réponse rejoint sa sortie, le ressenti à l'écran part avec la question ; un échec garde la question", async () => {
+  const p = ouvrir((m, chemin) => (chemin.startsWith("/api/activities") ? ["i1", "i2"].map((id) => ({ id, type: "Run", name: id, start_date_local: jour(0) + "T08:00:00", distance: 9000, moving_time: 3000 })) : []));
+  await pause();
+  p.lire(`$("#rate-dialog").showModal = () => {}; openRate("i1"); rating.rpe = 7; $("#rate-comment").value = "dur";
+    apiDirect = (chemin, corps, suivre) => { envoi = { chemin, corps }; suivre({ type: "message", texte: "Pas <b>" }); return new Promise((ok, non) => { repondre = ok; echouer = non; }); };
+    question = demanderCoachSeance("Alors ?")`);
+  assert.equal(p.lire("JSON.stringify(envoi)"), '{"chemin":"/api/activity/i1/coach","corps":{"message":"Alors ?","echanges":[],"ressenti":{"description":"dur","icu_rpe":7}}}');
+  assert.match(p.el("#seance-direct").innerHTML, /Pas &lt;b&gt;/);
+  p.lire('openRate("i2"); repondre({ reponse: "Pas mal." })');
+  await p.lire("question");
+  assert.doesNotMatch(p.el("#seance-fil").innerHTML, /Pas mal/, "une autre sortie est à l'écran");
+  p.lire('openRate("i1")');
+  assert.match(p.el("#seance-fil").innerHTML, /Alors \?[^]*Pas mal\./);
+  p.lire('question = demanderCoachSeance("Et après ?"); echouer(new Error("limite"))');
+  await p.lire("question");
+  assert.equal(p.el("#seance-message").value, "Et après ?");
+  assert.match(p.el("#seance-direct").innerHTML, /Pas de réponse : limite/);
+  assert.equal(p.lire('discussionDe("sortie:i1").echanges.length'), 2);
+});
+
+test("séance à venir : la fenêtre montre son déroulé, la question part vers elle, et rien n'est à enregistrer", async () => {
+  const seances = [
+    { id: 7, category: "WORKOUT", type: "Run", name: "Seuil <b>", description: "- 8m 100% Pace", start_date_local: jour(3) + "T00:00:00", moving_time: 3000 },
+    { id: 8, category: "WORKOUT", type: "Run", name: "Déjà courue", start_date_local: jour(0) + "T00:00:00" },
+    { id: 9, category: "WORKOUT", type: "Ride", name: "Vélo", start_date_local: jour(1) + "T00:00:00" },
+  ];
+  const sorties = [{ id: "7", type: "Run", name: "Footing", start_date_local: jour(0) + "T08:00:00", distance: 9000, moving_time: 3000, paired_event_id: 8 }];
+  const p = ouvrir((m, chemin) => (chemin.startsWith("/api/activities") ? sorties : chemin.startsWith("/api/events") ? seances : chemin === "/api/sport-settings" ? { threshold_pace: 4 } : []));
+  await pause();
+  for (const zone of ["#upcoming", "#planned"]) {
+    const html = p.el(zone).innerHTML;
+    assert.match(html, /data-prevue="7"[^>]*>Seuil &lt;b&gt;/);
+    assert.match(html, /data-rate="7"[^>]*>Déjà courue/, "une séance courue ouvre sa sortie");
+    assert.doesNotMatch(html, /data-prevue="[89]"/);
+  }
+  p.lire(`d = $("#rate-dialog"); d.showModal = () => { d.open = true; }; d.close = () => { d.open = false; };
+    apiDirect = (chemin, corps) => { envoi = { chemin, corps }; return new Promise((ok) => { repondre = ok; }); };
+    openRate("7"); openPrevue("7")`);
+  assert.match(p.el("#rate-deroule").innerHTML, /100% Pace \(4&#39;10\/km\)/);
+  assert.match(p.el("#rate-infos").innerHTML, /50 min[^]*Dans 3 jours/);
+  const visible = () => ["#rate-saisie", "#rate-ok", "#rate-deroule", "#prevue-modifier"].map((s) => !p.el(s).hidden);
+  assert.deepEqual(visible(), [false, false, true, true]);
+  p.lire('question = demanderCoachSeance("À quoi sert-elle ?")');
+  assert.equal(p.lire("JSON.stringify(envoi)"), '{"chemin":"/api/events/7/coach","corps":{"message":"À quoi sert-elle ?","echanges":[]}}');
+  p.lire('openRate("7"); repondre({ reponse: "À tenir longtemps." })'); // même numéro que la séance : deux discussions
+  await p.lire("question");
+  assert.doesNotMatch(p.el("#seance-fil").innerHTML, /tenir longtemps/);
+  assert.deepEqual(visible(), [true, true, false, false], "la sortie retrouve ses champs");
+  p.lire('openPrevue("7")');
+  assert.match(p.el("#seance-fil").innerHTML, /tenir longtemps/);
+  await p.lire("saveRate()");
+  await p.lire("fermerSortie()");
+  assert.equal(p.lire("d.open"), false);
+  p.lire('openPrevue("7"); $("#wk-form").scrollIntoView = () => {}; modifierPrevue()');
+  assert.equal(p.lire("d.open"), false);
+  assert.equal(p.el("#wk-edit-id").value, 7);
+  assert.ok(p.appels.every((a) => a.methode === "GET"), "rien n'est écrit");
+});
+
 (async () => {
   let echecs = 0;
   for (const [nom, fn] of tests) {

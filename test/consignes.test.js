@@ -18,6 +18,11 @@ async function contexteAvec(champs, texte = "") {
   try { return await c.construireContexte(async () => ({ status: 200, data: [] })); } finally { fiche.etat = vrai; }
 }
 
+test("allures : allure seuil réglée, le coach met une cible sur les séances et complète celles qui n'en ont pas", () => {
+  assert.match(c.SYSTEM, /"allure_seuil" est réglée, la montre du coureur doit afficher une allure/);
+  assert.match(c.SYSTEM, /déjà prévue sans aucune cible[^]*?"modifier"/);
+});
+
 test("objectif : suit la course et le temps visé de la fiche, sans les précisions", async () => {
   const { objectif } = await contexteAvec(["Marathon de Test", "marathon", "2030-04-07", "3:45"], "texte privé");
   assert.match(objectif, /^Marathon de Test \(marathon\), temps visé 3:45 \(allure 5'19\/km\)\./);
@@ -64,6 +69,17 @@ test("consignes : après une semaine allégée, le coach choisit d'après trois 
     chemin.includes("/wellness") ? [{ id: iso(new Date()), fatigue: 2, soreness: 1, sleepQuality: 2, restingHR: 52 }]
     : chemin.includes("/activities") ? [{ type: "Run", start_date_local: iso(new Date()) + "T08:00:00", distance: 8000, moving_time: 2900, icu_rpe: 3, feel: 2 }] : [] }));
   assert.deepEqual([jour.fatigue, jour.courbatures, jour.sommeil, jour.fc_repos, sortie.effort_percu, sortie.sensation], [2, 1, 2, 52, 3, 2]);
+});
+
+test("consignes : une hausse de volume par cycle, une allure qui ne monte qu'après un test, un levier à la fois", () => {
+  const ligne = (debut) => c.SYSTEM.split("\n").find((l) => l.startsWith(debut));
+  assert.match(ligne("- Volume : une seule hausse"), /par cycle de 4 semaines, de 10 % au plus\. L'ordre : retrouver .* monter, tenir, alléger/);
+  assert.match(ligne("- Volume : une seule hausse"), /Jamais de hausse si "fatigue_haute" ou "douleur_14_jours" est vrai, après une maladie, en reprise ou pendant l'affûtage/);
+  // Les trois signaux ne sont décrits qu'une fois, à la ligne suivante : le renvoi doit rester juste.
+  assert.match(c.SYSTEM, /trois signaux décrits à la ligne suivante[^\n]*\n- Après une semaine allégée[^\n]*d'après trois signaux/);
+  assert.match(ligne("- Vitesse"), /ne monte qu'après un test\. Entre deux tests, garde les cibles .*d'au moins 0,5 km\/h .* d'un cran, environ 2 %/);
+  assert.ok(ligne("- Un seul levier à la fois"));
+  assert.match(c.SYSTEM.slice(c.SYSTEM.indexOf("Ce que l'application ne vérifie pas")), /une seule hausse de volume par cycle de 4 semaines, un seul levier à la fois/);
 });
 
 test("consignes : ce qu'elles interdisent est bien bloqué, ce qu'elles conseillent passe", () => {

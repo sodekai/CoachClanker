@@ -92,6 +92,7 @@ textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font
 .row { display: flex; gap: 12px; }
 .row .grow { flex: 1; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
+.actions + .muted { margin-top: 8px; }
 .tpl-info { background: var(--bg); border-radius: 8px; padding: 8px 12px; margin: -4px 0 10px; font-size: 13px; line-height: 1.5; }
 .tpl-info b { color: var(--ink); }
 .badge.type { background: #f5f3ff; color: #5b21b6; }
@@ -129,10 +130,51 @@ table.paces { width: 100%; border-collapse: collapse; font-size: 14px; margin: 1
 table.paces td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 table.paces td:last-child { text-align: right; font-weight: 600; }
 
-dialog { border: 0; border-radius: var(--radius); padding: 20px; width: min(460px, 92vw); }
-dialog::backdrop { background: rgba(0,0,0,.35); }
-dialog h3 { margin-top: 0; }
-#rpe-seg button { min-width: 36px; }
+dialog { border: 0; border-radius: 16px; padding: 24px; width: min(460px, 92vw); color: var(--ink); background: var(--card); box-shadow: 0 24px 60px rgba(31,35,40,.28); }
+dialog[open] { animation: fenetre .16s ease-out; }
+dialog::backdrop { background: rgba(31,35,40,.45); backdrop-filter: blur(3px); }
+dialog h3 { margin: 0 0 8px; font-size: 19px; line-height: 1.3; }
+dialog .actions { justify-content: flex-end; margin-top: 20px; }
+.confirmation p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; white-space: pre-line; }
+.confirmation ul { list-style: none; margin: 16px 0 0; padding: 0; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.confirmation li { padding: 10px 12px; font-size: 14px; }
+.confirmation li + li { border-top: 1px solid var(--line); }
+.confirmation li .muted { display: block; font-size: 13px; }
+.confirmation .supprime { background: #b91c1c; }
+@keyframes fenetre { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }
+#rpe-seg button { min-width: 32px; }
+
+/* Détail d'une sortie */
+.item { position: relative; }
+.ouvrir { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; }
+.ouvrir::after { content: ""; position: absolute; inset: 0; border-radius: 10px; } /* toute la carte ouvre la séance */
+.item:has(.ouvrir):hover { border-color: var(--accent); }
+.ouvrir:focus-visible { outline: none; }
+.ouvrir:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.item .btns { position: relative; z-index: 1; }
+.item .extrait { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#rate-dialog { width: min(860px, 94vw); max-height: 92vh; overflow-y: auto; }
+#rate-date { margin: 0; font-size: 13px; }
+#rate-date::first-letter { text-transform: uppercase; }
+#rate-dialog h4 { margin: 0 0 6px; font-size: 14px; }
+#rate-dialog h4 label { margin: 0; font-size: inherit; color: inherit; }
+#rate-dialog h4 .muted { font-weight: 400; }
+#rate-dialog .seg { margin-bottom: 16px; }
+#rate-comment { font-family: inherit; font-size: 15px; resize: vertical; }
+#rate-erreur { margin: 16px 0 0; }
+.sortie { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 28px; margin-top: 16px; }
+.sortie > div + div { border-left: 1px solid var(--line); padding-left: 28px; }
+#rate-deroule .prevu { font-size: 14px; color: var(--ink); }
+.discussion { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.discussion .questions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+#seance-form { display: flex; gap: 8px; align-items: flex-end; }
+#seance-message { flex: 1; margin: 0; font-family: inherit; font-size: 15px; resize: vertical; }
+.sortie .prevu { margin: 0; font-size: 13px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .sortie { grid-template-columns: 1fr; gap: 20px; }
+  .sortie > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 20px; }
+}
 
 .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
 
@@ -161,6 +203,24 @@ dialog h3 { margin-top: 0; }
 .coach-bilan ul { margin: 4px 0 8px; padding-left: 20px; }
 .coach-steps { font-size: 14px; margin: 8px 0 4px; padding-left: 20px; }
 .coach-steps q { font-style: italic; }
+
+/* Coach IA : Claude en direct */
+#coach .actions { flex-wrap: wrap; }
+.coach-choix { margin-top: 14px; flex-wrap: wrap; }
+.coach-choix label { flex: 1 1 200px; max-width: 300px; }
+.direct { margin-top: 16px; }
+.direct summary { cursor: pointer; }
+.direct h3 { font-size: 14px; margin: 14px 0 6px; }
+.direct-point { display: inline-block; width: 9px; height: 9px; margin: 0 6px; border-radius: 50%; background: var(--accent); animation: direct-pulse 1.2s ease-in-out infinite; }
+.direct.fini .direct-point { animation: none; background: var(--muted); }
+.direct-texte { max-height: 280px; overflow-y: auto; white-space: pre-wrap; font-size: 14px; background: var(--bg); padding: 10px 12px; border-radius: 8px; }
+.direct li { margin-bottom: 8px; font-size: 14px; }
+.coach-chat { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.chat-bulle { width: fit-content; max-width: 85%; margin: 0 0 10px; padding: 9px 12px; border-radius: 12px; background: var(--bg); font-size: 14px; overflow-wrap: anywhere; }
+.chat-bulle.moi { margin-left: auto; background: var(--accent-soft); }
+.chat-bulle b { display: block; font-size: 12px; color: var(--muted); }
+@keyframes direct-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .direct-point { animation: none; } }
 
 /* Ma fiche */
 .fiche-banner {

@@ -83,6 +83,48 @@ test("mélange allure + FC bloqué", () => {
   assert.match(trouve(ch, (x) => x.event_id === 2).blocages.join(), /mélangées/);
 });
 
+test("cible d'allure : au plus celle du type de séance, la vitesse ne monte qu'après un test", () => {
+  const cx = ctx({ allure_seuil: "5'00/km", seances_prevues: [] });
+  const ajouter = (type, description, nom = "Séance") => run(cx, [{ action: "ajouter", event_id: 0, date: lundiProchain(1), type, nom, description, distance_km: 0, intensite: "facile", raison: "" }])[0];
+  const fraction = (cible) => `- 10m 74-81% Pace\n\n3x\n- 1m ${cible}\n- 1m trot\n`;
+  for (const [type, permise, refusee] of [
+    ["footing", "75-82% Pace", "80-85% Pace"], // l'exemple des consignes passe ; à 85 %, ce n'est plus une séance facile
+    ["recuperation", "84% Pace", "85% Pace"], ["cotes", "84% Pace", "110% Pace"],
+    ["seuil", "97-102% Pace", "97-103% Pace"], ["tempo", "100% Pace", "101% Pace"],
+    ["vma_longue", "108-114% Pace", "108-115% Pace"], ["vma_courte", "124% Pace", "125% Pace"], ["fartlek", "127% Pace", "128% Pace"],
+    ["allure_marathon", "95-100% Pace", "101% Pace"], ["sortie_longue_progressive", "100% Pace", "101% Pace"],
+    ["autre", "127% Pace", "128% Pace"], ["type inventé", "127% Pace", "128% Pace"],
+  ]) {
+    const oui = ajouter(type, fraction(permise));
+    assert.ok(oui.ok, `${type} ${permise} : ${oui.blocages.join(" ")}`);
+    assert.match(ajouter(type, fraction(refusee)).blocages.join(), /^Cible à \d+ % de l'allure seuil : \d+ % au plus/, `${type} ${refusee}`);
+  }
+  for (const s of c.SEANCES) assert.doesNotMatch(ajouter(s.id, s.modele.pace, s.modele.nom).blocages.join(), /Cible à/, s.id);
+  // Toutes les façons d'écrire une cible, mais pas un conseil écrit sans tiret ni une cible de fréquence cardiaque
+  for (const cible of ["115 % Pace", "108%-115% pace", "108–115% Pace", "115-108% Pace", "114,5% Pace", "110-115%", "100% VMA", "95-100 % de la VMA"]) assert.match(ajouter("vma_longue", fraction(cible)).blocages.join(), /Cible à/, cible);
+  assert.doesNotMatch(ajouter("vma_longue", "Jamais plus vite que 130 % Pace\n" + fraction("110% Pace")).blocages.join(), /Cible à/);
+  assert.doesNotMatch(ajouter("footing", "- 20m 85-90% LTHR").blocages.join(), /Cible à/);
+  assert.ok(ajouter("vma_longue", fraction("90-95% VMA")).ok, "95 % VMA = 111,8 % Pace");
+  // Ce qui ne se compare pas au plafond est refusé : une zone d'allure dépend du compte, une allure en min/km ou en km/h se lit mal
+  for (const cible of ["Z5 Pace", "Z2-Z3 pace", "zone 6 Pace", "Z7 Pace"]) assert.match(ajouter("vma_longue", fraction(cible)).blocages.join(), /Zone d'allure/, cible);
+  for (const cible of ["4:00/km Pace", "4:00 Pace", "4'00/km", "15 km/h"]) assert.match(ajouter("vma_longue", fraction(cible)).blocages.join(), /intensité impossible à vérifier/, cible);
+  assert.doesNotMatch(ajouter("footing", "- 20m Z2 HR").blocages.join(), /Zone d'allure/);
+  assert.ok(ajouter("footing_accelerations", c.SEANCES.find((s) => s.id === "footing_accelerations").modele.pace).ok, "accélérations sans cible");
+});
+
+test("cible d'allure : une séance déjà trop rapide peut être ralentie ou déplacée, pas accélérée", () => {
+  const seance = (cible) => `- 10m 74-81% Pace\n\n3x\n- 1m ${cible}% Pace\n- 1m trot\n`;
+  const cx = ctx({ allure_seuil: "5'00/km", seances_prevues: [{ event_id: 2, date: lundiProchain(1), nom: "VMA", description: seance(130), km_estimes: 5, realisee: false, protegee: false }] });
+  const modifier = (cible, k = 1) => run(cx, [{ action: "modifier", event_id: 2, date: lundiProchain(k), type: "vma_longue", nom: "VMA", description: seance(cible), distance_km: 0, intensite: "dure", raison: "" }])[0];
+  assert.deepEqual([modifier(125).ok, modifier(130, 2).ok, modifier(131).ok], [true, true, false]);
+});
+
+test("zone d'allure : une séance qui en a déjà une peut être déplacée, raccourcie ou réécrite en % Pace, pas durcie", () => {
+  const cx = ctx({ allure_seuil: "5'00/km", seances_prevues: [{ event_id: 2, date: lundiProchain(1), nom: "Footing", description: "- 40m Z2 Pace", km_estimes: 7, realisee: false, protegee: false }] });
+  const modifier = (description, k = 1) => run(cx, [{ action: "modifier", event_id: 2, date: lundiProchain(k), type: "footing", nom: "Footing", description, distance_km: 0, intensite: "facile", raison: "" }])[0].ok;
+  assert.deepEqual([modifier("- 40m Z2 Pace", 2), modifier("- 30m Z2 Pace"), modifier("- 40m 74-81% Pace"), modifier("- 40m Z3 Pace")], [true, true, true, false]);
+});
+
 test("deux séances le même jour bloquées", () => {
   const ch = run(ctx(), [{ action: "ajouter", event_id: 0, date: jour(3), nom: "Footing", description: "- 20m footing", distance_km: 3, intensite: "facile", raison: "" }]);
   assert.match(trouve(ch, (x) => x.action === "ajouter").blocages.join(), /Deux séances/);
@@ -675,13 +717,17 @@ parcours("Claude en sous-processus : accents intacts, clé Intervals non transmi
   const cleAvant = process.env.INTERVALS_API_KEY;
   process.env.INTERVALS_API_KEY = "cle-fictive";
   // Un vrai processus Node joue le rôle de Claude ; il écrit sa réponse octet par octet.
-  const faux = (script) => { cp.spawn = (bin, args, options) => vrai(process.execPath, ["-e", script], options); };
+  let recus = [];
+  const faux = (script) => { cp.spawn = (bin, args, options) => (recus = args) && vrai(process.execPath, ["-e", script], options); };
   try {
     faux(`process.stdin.resume(); process.stdin.on("end", async () => {
-      const r = { structured_output: { analyse: "Été à Évry : " + (process.env.INTERVALS_API_KEY ? "clé reçue" : "sans clé"), ajustements: [] } };
+      const r = { type: "result", structured_output: { analyse: "Été à Évry : " + (process.env.INTERVALS_API_KEY ? "clé reçue" : "sans clé"), ajustements: [] } };
       for (const o of Buffer.from(JSON.stringify(r))) { process.stdout.write(Buffer.from([o])); await new Promise((f) => setImmediate(f)); }
     });`);
     assert.equal((await c.proposer(fauxIntervals([]))).analyse, "Été à Évry : sans clé");
+    await c.proposer(fauxIntervals([]), { modele: "claude-sonnet-5-6", effort: "low" });
+    assert.equal(recus[recus.indexOf("--model") + 1], "claude-sonnet-5-6");
+    assert.equal(recus[recus.indexOf("--effort") + 1], "low");
     faux("process.exit(1)");
     // assez de données pour que l'écriture échoue quand le programme s'arrête sans rien lire
     const f = fauxIntervals([seance(1, jour(1), "Footing", "x".repeat(3e6))]);
@@ -690,6 +736,51 @@ parcours("Claude en sous-processus : accents intacts, clé Intervals non transmi
     cp.spawn = vrai;
     if (cleAvant === undefined) delete process.env.INTERVALS_API_KEY; else process.env.INTERVALS_API_KEY = cleAvant;
   }
+});
+
+parcours("chat : demande transmise avec la proposition en cours, garde-fous repassés ; douleur écrite : repos sans appeler Claude", async () => {
+  const cp = require("node:child_process");
+  const vrai = cp.spawn;
+  let appels = [];
+  // Faux Claude : note ce qu'il reçoit, puis rend la réponse préparée
+  let reponse = {};
+  cp.spawn = (bin, args) => {
+    const p = new (require("node:events"))();
+    const flux = () => Object.assign(new (require("node:events"))(), { setEncoding() {} });
+    Object.assign(p, { stdout: flux(), stderr: flux(), kill() {} });
+    p.stdin = { on() {}, end(entree) {
+      appels.push({ args, entree });
+      setImmediate(() => { p.stdout.emit("data", JSON.stringify({ type: "result", structured_output: reponse })); p.emit("close", 0); });
+    } };
+    return p;
+  };
+  try {
+    const f = fauxIntervals([seance(1, jour(3), "Footing", "- 40m footing")]);
+    const r = await proposer(f, [modif(1, jour(3))]);
+    const demander = (id, message) => c.proposer(f, { suite: { id, message } });
+    reponse = { reponse: "Séance avancée.", analyse: "Bilan 2.", ajustements: [modif(1, jour(1)), ajout(jour(40))] };
+    const s = await demander(r.id, "  Pas le temps ce jour-là, avance la séance  ");
+    assert.match(appels[0].entree, /Footing court/, "la proposition en cours est donnée");
+    assert.match(appels[0].entree, /Ma nouvelle demande : Pas le temps ce jour-là, avance la séance\n/);
+    assert.ok(JSON.parse(appels[0].args[appels[0].args.indexOf("--json-schema") + 1]).required.includes("reponse"));
+    assert.deepEqual(s.echanges, [{ de: "coureur", texte: "Pas le temps ce jour-là, avance la séance" }, { de: "coach", texte: "Séance avancée." }]);
+    assert.equal(s.changes.find(estModif).date, jour(1));
+    assert.equal(s.changes.find(estAjout).ok, false, "une demande ne contourne pas les garde-fous");
+    assert.deepEqual(f.ecritures, [], "rien n'est écrit dans le calendrier");
+
+    await demander(s.id, "Finalement, garde-la courte");
+    assert.match(appels[1].entree, /Moi : Pas le temps[^]*Toi : Séance avancée\./, "les échanges précédents suivent");
+
+    const d = await demander(s.id, "J'ai mal au genou, on fait quoi ?");
+    assert.equal(appels.length, 2, "Claude n'est pas appelé");
+    assert.equal(d.source, "regle_douleur");
+    assert.match(d.echanges.at(-1).texte, /repos/);
+    assert.equal((await demander(d.id, "Mets du fractionné demain")).source, "regle_douleur", "la douleur vaut pour la suite de l'échange");
+
+    await assert.rejects(demander(s.id, "  "), /Écris ta demande/);
+    await assert.rejects(demander(s.id, "x".repeat(601)), /trop longue/);
+    await assert.rejects(demander("inconnu", "Avance"), /expirée/);
+  } finally { cp.spawn = vrai; }
 });
 
 // Rejoue tous les tests avec un "aujourd'hui" différent pour chaque jour de la semaine

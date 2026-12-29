@@ -129,6 +129,23 @@ function requireDates(q) {
   return `oldest=${oldest}&newest=${newest}`;
 }
 
+// Effort, sensation et commentaire d'une sortie : enregistrés, ou transmis au coach avec une question
+function ressentiSortie(body) {
+  const payload = {};
+  if (body.icu_rpe !== undefined) {
+    const r = Number(body.icu_rpe);
+    if (!Number.isInteger(r) || r < 1 || r > 10) throw new Error("Effort perçu : 1 à 10");
+    payload.icu_rpe = r;
+  }
+  if (body.feel !== undefined) {
+    const f = Number(body.feel);
+    if (!Number.isInteger(f) || f < 1 || f > 5) throw new Error("Sensation : 1 à 5");
+    payload.feel = f;
+  }
+  if (typeof body.description === "string") payload.description = texteBorne(body.description, 4000, "Commentaire"); // vide : effacé
+  return payload;
+}
+
 function workoutBody(b) {
   if (!b || typeof b !== "object") throw new Error("Corps de requête manquant");
   if (!fiche.dateValide(b.date)) throw new Error("Date invalide");
@@ -162,29 +179,45 @@ const routes = [
     },
   ],
 
-  ["GET", /^\/api\/activities$/, (m, q) => intervals("GET", `/athlete/0/activities?${requireDates(q)}`)],
+  // Le commentaire d'une sortie est lu avec la règle du coach, comme celui du ressenti (voir /api/wellness).
+  [
+    "GET",
+    /^\/api\/activities$/,
+    async (m, q) => {
+      const r = await intervals("GET", `/athlete/0/activities?${requireDates(q)}`);
+      if (Array.isArray(r.data)) r.data = r.data.map((a) => ({ ...a, douleur_commentaire: coach.signaleDouleur(a.description) }));
+      return r;
+    },
+  ],
 
   [
     "PUT",
     /^\/api\/activity\/([A-Za-z0-9_-]+)$/,
     (m, q, body) => {
       if (!ID_RE.test(m[1])) throw new Error("Identifiant invalide");
-      const payload = {};
-      if (body.icu_rpe !== undefined) {
-        const r = Number(body.icu_rpe);
-        if (!Number.isInteger(r) || r < 1 || r > 10) throw new Error("Effort perçu : 1 à 10");
-        payload.icu_rpe = r;
-      }
-      if (body.feel !== undefined) {
-        const f = Number(body.feel);
-        if (!Number.isInteger(f) || f < 1 || f > 5) throw new Error("Sensation : 1 à 5");
-        payload.feel = f;
-      }
+      const payload = ressentiSortie(body);
       if (!Object.keys(payload).length) throw new Error("Rien à enregistrer");
       return intervals("PUT", `/activity/${m[1]}`, payload);
     },
   ],
 
+  // Discuter d'une sortie avec le coach : lecture seule, la réponse arrive au fil de l'eau
+  [
+    "POST",
+    /^\/api\/activity\/([A-Za-z0-9_-]+)\/coach$/,
+    (m, q, body) => {
+      if (!ID_RE.test(m[1])) throw new Error("Identifiant invalide");
+      const ressenti = ressentiSortie(body.ressenti || {});
+      return { direct: (suivre) => coach.discuterSortie(intervalsCoach, m[1], { message: body.message, echanges: body.echanges, ressenti, suivre }) };
+    },
+  ],
+
+  // Poser une question au coach sur une séance à venir : lecture seule aussi
+  [
+    "POST",
+    /^\/api\/events\/(\d+)\/coach$/,
+    (m, q, body) => ({ direct: (suivre) => coach.discuterPrevue(intervalsCoach, m[1], { message: body.message, echanges: body.echanges, suivre }) }),
+  ],
   ["GET", /^\/api\/events$/, (m, q) => intervals("GET", `/athlete/0/events?${requireDates(q)}`)],
 
   ["POST", /^\/api\/events$/, (m, q, body) => intervals("POST", "/athlete/0/events", workoutBody(body))],
@@ -235,7 +268,10 @@ const routes = [
   ],
 
   // Coach IA : propose des ajustements (rien n'est modifié), puis applique ceux que tu as cochés.
-  ["POST", /^\/api\/coach\/propose$/, async () => ({ status: 200, data: await coach.proposer(intervalsCoach) })],
+  // Avec { direct: true }, la réflexion et la réponse de Claude arrivent au fil de l'eau (voir envoyerEnDirect).
+  ["POST", /^\/api\/coach\/propose$/, async (m, q, body) => (body.direct === true
+    ? { direct: (suivre) => coach.proposer(intervalsCoach, { suivre, modele: body.modele, effort: body.effort, suite: body.suite }) }
+    : { status: 200, data: await coach.proposer(intervalsCoach, { modele: body.modele, effort: body.effort, suite: body.suite }) })],
   ["POST", /^\/api\/coach\/charger$/, async () => ({ status: 200, data: await coach.proposer(intervalsCoach, { mode: "fichier" }) })],
 
   [
@@ -275,6 +311,14 @@ function serveStatic(req, res, pathname) {
 function send(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(obj));
+}
+
+// Une ligne JSON par événement ; la dernière est { type: "fin", data } ou { type: "erreur", error }.
+async function envoyerEnDirect(res, travail) {
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+  const envoyer = (o) => { if (!res.destroyed) res.write(JSON.stringify(o) + "\n"); }; // page fermée : plus rien à envoyer
+  try { envoyer({ type: "fin", data: await travail(envoyer) }); } catch (e) { envoyer({ type: "erreur", error: e.message }); }
+  res.end();
 }
 
 function readBody(req) {
@@ -345,6 +389,7 @@ async function traiter(req, res) {
     try {
       const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
       const r = await handler(m, url.searchParams, body);
+      if (r.direct) return await envoyerEnDirect(res, r.direct);
       if (refus(r)) return send(res, r.status, { error: refus(r) });
       if (r.status >= 400 && !(r.data && (r.data.error || r.data.message))) {
         return send(res, r.status, { error: `Intervals.icu a répondu une erreur (${r.status}) : réessaie dans un moment` });

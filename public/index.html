@@ -184,17 +184,42 @@
           Claude prépare des ajustements de tes 14 prochains jours d'après tes sorties, ton ressenti et ta forme.
           Chaque proposition est vérifiée par des règles codées en dur (douleur → repos, +10 % de volume par semaine
           au maximum, semaine allégée puis retour au volume d'avant, pas de séance intense ni soutenue si tu es fatigué, tests et courses protégés).
-          <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Appliquer ».</b>
+          <b>Rien n'est modifié tant que tu n'as pas coché et cliqué sur « Envoyer ».</b>
         </p>
+        <div id="coach-allures"></div>
         <ol class="coach-steps">
-          <li>Dans ta conversation avec Claude (Claude Code), demande : <q>prépare les ajustements de mes séances</q>.</li>
-          <li>Quand Claude a fini, clique ci-dessous pour charger sa proposition.</li>
+          <li>Lance l'analyse : Claude prépare tes séances.</li>
+          <li>Coche celles que tu veux garder, plus bas dans cette page. Sous l'analyse, tu peux demander une modification à Claude.</li>
+          <li>Envoie-les : elles arrivent dans l'onglet Séances et dans Intervals.icu.</li>
         </ol>
         <div class="actions">
-          <button type="button" class="primary" id="coach-load">Charger la proposition préparée</button>
           <button type="button" class="ghost" id="coach-run" title="Lance Claude Code avec ton abonnement Claude (connexion une fois : claude auth login)">Analyse automatique (abonnement Claude)</button>
+          <button type="button" class="primary coach-envoi" disabled>Envoyer les séances dans Intervals.icu</button>
         </div>
+        <div class="row coach-choix">
+          <label>Modèle de Claude
+            <select id="coach-modele">
+              <option value="claude-opus-5-6" selected>Opus 5.6 · par défaut</option>
+              <option value="claude-opus-5-5">Opus 5.5 · version précédente</option>
+              <option value="claude-sonnet-5-6">Sonnet 5.6 · plus léger</option>
+              <option value="claude-haiku-5-5">Haiku 5.5 · le plus léger</option>
+            </select>
+          </label>
+          <label>Effort de réflexion
+            <select id="coach-effort">
+              <option value="low">Faible</option>
+              <option value="medium">Moyen</option>
+              <option value="high" selected>Élevé · par défaut</option>
+              <option value="xhigh">Très élevé</option>
+              <option value="max">Maximum</option>
+            </select>
+          </label>
+        </div>
+        <p class="muted">Ces choix ne concernent que l'analyse automatique. Plus d'effort : réponse plus longue à venir, et plus d'utilisation de ton abonnement.</p>
+        <p class="muted">Tu as demandé tes ajustements dans une conversation avec Claude ?
+          <button type="button" class="lien" id="coach-load">Charger la proposition préparée</button></p>
       </div>
+      <div id="coach-direct"></div>
       <div id="coach-result"></div>
     </section>
   </main>
@@ -210,16 +235,50 @@
     <div class="pc-scene" id="pc-scene"></div>
   </div>
 
-  <dialog id="rate-dialog">
-    <form method="dialog" id="rate-form">
-      <h3 id="rate-title">Noter la sortie</h3>
-      <label>Effort perçu (RPE)</label>
-      <div class="seg" id="rpe-seg" role="group" aria-label="Effort perçu, de 1 à 10"></div>
-      <label>Sensation</label>
-      <div class="seg" id="feel-seg" role="group" aria-label="Sensation"></div>
+  <!-- Détail d'une séance. Faite : ses chiffres à gauche, ce que le coureur peut modifier à droite. À venir : son déroulé à droite. -->
+  <dialog id="rate-dialog" aria-labelledby="rate-title">
+    <form id="rate-form">
+      <p class="muted" id="rate-date"></p>
+      <h3 id="rate-title"></h3>
+      <div class="sortie">
+        <div id="rate-infos"></div>
+        <div id="rate-deroule" hidden></div>
+        <div id="rate-saisie">
+          <h4>Effort perçu <span class="muted">(1 = très facile, 10 = maximal)</span></h4>
+          <div class="seg" id="rpe-seg" role="group" aria-label="Effort perçu, de 1 à 10"></div>
+          <h4>Sensation</h4>
+          <div class="seg" id="feel-seg" role="group" aria-label="Sensation"></div>
+          <h4><label for="rate-comment">Commentaire</label></h4>
+          <textarea id="rate-comment" rows="6" maxlength="4000" placeholder="Comment ça s'est passé ? Météo, terrain, douleur…"></textarea>
+        </div>
+      </div>
+      <div class="warn" id="rate-erreur" role="alert" hidden></div>
       <div class="actions">
-        <button value="cancel" class="ghost">Annuler</button>
-        <button value="ok" class="primary" id="rate-ok">Enregistrer</button>
+        <button type="button" class="ghost" id="rate-annuler">Annuler</button>
+        <button type="button" class="ghost" id="prevue-modifier" hidden>Modifier la séance</button>
+        <button type="submit" class="primary" id="rate-ok">Enregistrer</button>
+      </div>
+    </form>
+    <section class="discussion" aria-labelledby="seance-titre">
+      <h4 id="seance-titre">Parler de cette séance avec ton coach</h4>
+      <div id="seance-fil" role="log"></div>
+      <div id="seance-direct"></div>
+      <form id="seance-form">
+        <textarea id="seance-message" rows="2" maxlength="600" aria-label="Ta question au coach" placeholder="Pose ta question… (Entrée pour envoyer)"></textarea>
+        <button type="submit" class="primary" id="seance-envoi">Envoyer</button>
+      </form>
+    </section>
+  </dialog>
+
+  <!-- Demandes de confirmation (fonction confirmer) -->
+  <dialog id="confirm-dialog" class="confirmation" aria-labelledby="confirm-titre" aria-describedby="confirm-texte">
+    <form method="dialog">
+      <h3 id="confirm-titre"></h3>
+      <p id="confirm-texte"></p>
+      <ul id="confirm-lignes"></ul>
+      <div class="actions">
+        <button value="non" class="ghost" id="confirm-non">Annuler</button>
+        <button value="oui" class="primary" id="confirm-oui"></button>
       </div>
     </form>
   </dialog>

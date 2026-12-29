@@ -5,7 +5,7 @@
 //   node --env-file=.env coach-cli.js verifier   -> passe coach-ia/proposition.json aux garde-fous, affiche le résultat
 //                                                  et écrit le verdict dans coach-ia/check.md
 //
-// Ensuite, dans l'application : onglet Coach IA > « Charger la proposition préparée », tu coches, tu appliques.
+// Ensuite, dans l'application : onglet Coach IA > « Charger la proposition préparée », tu coches, tu envoies.
 
 const fs = require("node:fs");
 const path = require("node:path");

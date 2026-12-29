@@ -37,7 +37,7 @@ Une habitude d'entraîneurs : une semaine plus légère toutes les 3 à 4 semain
 ## Ce qu'on peut emprunter avec 3 sorties par semaine
 La règle du coach, au milieu de ces avis (déduction) :
 
-- **Le plafond, vérifié par l'application** : le volume de la semaine d'avant l'allègement, sans rien ajouter. Après 30, 30, 30 puis 24 km, c'est 30 km au plus. Les +10 % reprennent la semaine suivante.
+- **Le plafond, vérifié par l'application** : le volume de la semaine d'avant l'allègement, sans rien ajouter. Après 30, 30, 30 puis 24 km, c'est 30 km au plus. La hausse suivante, de 10 % au plus, attend la semaine d'après (voir [augmenter le volume et la vitesse](progression.md)).
 - **Le choix du coach, sous ce plafond**, d'après trois signaux : fatigue et courbatures ; sommeil et fréquence cardiaque de repos ; effort et sensation sur les footings faciles. Au moins deux bons sur trois : retour au volume d'avant. Sinon : plus près du volume allégé, en footings faciles. Il dit pourquoi.
 - **Retour refusé par l'application** (au plus +10 % par rapport à la semaine allégée) si la fatigue est haute, si une douleur a été signalée ces 14 derniers jours, pendant l'affûtage et les 2 semaines après la course, ou si une course tombe la semaine de reprise ou l'une des 2 précédentes. Une semaine basse à cause d'une maladie n'est pas une semaine allégée non plus : l'application ne le voit pas, c'est au coach d'en tenir compte.
 - Les 3 sorties restent, raccourcies puis rallongées ; les limites par séance ne changent pas (voir [sortie longue](../seances/sortie_longue.md)).
@@ -54,7 +54,7 @@ Les autres semaines basses, une fois terminées et pour un volume régulier avan
 
 ## Ce qu'il ne faut pas emprunter
 - Dépasser le volume d'avant dès la reprise, comme trois plans du tableau : après une semaine à 80 %, cela ferait +35 à +49 % d'une semaine à l'autre (calcul).
-- Repartir du volume allégé + 10 % : trois semaines à +10 % puis une à 80 % ne font gagner qu'environ 6,5 % par cycle, contre 21 % au plus en revenant d'abord au volume d'avant (calcul).
+- Repartir du volume allégé + 10 % : trois semaines à +10 % puis une à 80 % ne font gagner qu'environ 6,5 % par cycle, contre 10 % avec une seule hausse après être revenu au volume d'avant, le rythme que suit le coach (calcul). Sous les plafonds de l'application, le maximum serait de 21 %.
 
 ## Sources
 - [Nuuttila et al. 2022](https://doi.org/10.1249/MSS.0000000000002968) : essai contrôlé, charge fixe contre charge ajustée ([texte complet](https://jyx.jyu.fi/bitstreams/c9b6f28e-9e19-4f65-9f6a-45bb3afda66e/download)).

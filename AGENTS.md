@@ -9,7 +9,8 @@ Réponds en français, simplement et sans jargon technique. Le dépôt suit la m
 Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles protègent la santé et les données du coureur. Elles doivent donc être chargées à chaque session, pas seulement quand une étape est ouverte.
 
 - **Douleur signalée** : repos ou consultation, jamais une séance plus dure. Tu ne remplaces pas un avis médical.
-- **Volume** : au plus +10 % par semaine, une semaine allégée toutes les 3 à 4 semaines puis retour au volume d'avant au plus, sans rien ajouter, au plus 3 sorties par semaine.
+- **Volume** : au plus +10 % par semaine, une semaine allégée toutes les 3 à 4 semaines puis retour au volume d'avant au plus, sans rien ajouter, au plus 3 sorties par semaine. Ces +10 % sont un plafond : le rythme normal est une seule hausse par cycle de 4 semaines, et jamais la même semaine qu'une séance de qualité plus longue ou que des allures plus rapides.
+- **Vitesse** : les allures ne montent qu'après un test VMA, d'un cran à la fois (environ 2 %) ; c'est le coureur qui change son allure seuil, dans l'onglet Réglages.
 - **Intensité** : au plus 2 séances intenses ou soutenues par semaine, jamais deux jours de suite ; fatigue haute : seulement du facile ; aucune séance plus longue de 10 % que la plus longue sortie des 30 derniers jours, ni de plus de 3 h.
 - **N'écris jamais toi-même dans Intervals.icu** : ni POST, ni PUT, ni DELETE, ni script qui modifie le calendrier. Le coureur applique, dans l'application, après les garde-fous.
 - Ne modifie et ne supprime jamais une séance `protegee` (les tests, comme le test VMA, et les courses inscrites au calendrier) ni une séance `realisee`.
@@ -27,7 +28,7 @@ Exception voulue à ICM, où ce fichier ne devrait qu'orienter : ces règles pro
 | `setup/questionnaire.md` | les questions posées une seule fois au coureur |
 | `_tools/` | `links.py` vérifie les liens et les chemins, `index.py` régénère les index, `fiches.js` vérifie les fiches |
 | `_shared/seances/` | une fiche libellée par type de séance : niveau de preuve, dose, prérequis, sources ; liste dans `_index.md` |
-| `_shared/methodes/` | une fiche libellée par grande méthode (Lydiard, Daniels…, polarisé, pyramidal, périodisation, semaine allégée) : principes, preuves, ce qu'on peut emprunter ; liste dans `_index.md` |
+| `_shared/methodes/` | une fiche libellée par grande méthode (Lydiard, Daniels…, polarisé, pyramidal, périodisation, semaine allégée, progression) : principes, preuves, ce qu'on peut emprunter ; liste dans `_index.md` |
 | `_shared/semaines/` | une fiche libellée par semaine type à 3, 4 ou 5 sorties : preuves sur la fréquence, prérequis, la semaine du lundi au dimanche dans chaque phase ; liste dans `_index.md`. Seule celle à 3 sorties est programmable sous les règles actuelles |
 | `_templates/` | les modèles d'une nouvelle fiche de séance, de méthode ou de semaine |
 | `coach-ia/` | privé : fiche coureur `coureur.md` et fichiers de chaque cycle |
@@ -47,6 +48,7 @@ Le code reste à la racine plutôt que dans `_tools/` : `npm start`, `lancer.cmd
 | intérêt d'un type de séance (fartlek, seuil, sortie longue…) | `public/seances.js` pour l'allure et le déroulé | répondre |
 | ce que la recherche dit d'un type de séance (preuves, dose, prérequis) | [_shared/seances/_index.md](_shared/seances/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
 | une grande méthode, la répartition de l'intensité, la périodisation, la semaine allégée et le volume de reprise | [_shared/methodes/_index.md](_shared/methodes/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve |
+| augmenter le volume ou la vitesse, savoir quand refaire un test ou monter ses allures | [_shared/methodes/progression.md](_shared/methodes/progression.md) | répondre, en disant le niveau de preuve |
 | organiser la semaine, ou passer à 4 ou 5 sorties | [_shared/semaines/_index.md](_shared/semaines/_index.md), puis la seule fiche concernée | répondre, en disant le niveau de preuve et que le coach plafonne à 3 sorties |
 | ajouter ou modifier une fiche | le `CONTEXT.md` du rayon : [séances](_shared/seances/CONTEXT.md), [méthodes](_shared/methodes/CONTEXT.md) ou [semaines](_shared/semaines/CONTEXT.md) | `node _tools/fiches.js` répond `pass` |
 | fiche coureur absente, ou information durable qui change | [questionnaire](setup/questionnaire.md) | réponses écrites dans `coach-ia/coureur.md` |

@@ -354,6 +354,142 @@ test("séance associée à une sortie : réalisée, même courue un autre jour ;
   assert.deepEqual(ctx.seances_prevues.map((s) => s.realisee), [true, false]);
 });
 
+test("douleur dans le commentaire d'une sortie : comme dans le ressenti, sur 3 puis 14 jours", async () => {
+  const avec = (jour, extra = {}) => contexte({ activites: [sortie(jour, 8, 48, { description: "Belle sortie. " + "x".repeat(700) + " douleur au genou", ...extra })] });
+  const recent = await avec("2026-12-14");
+  assert.equal(recent.etats.douleur_recente.date, "2026-12-14");
+  assert.equal(recent.etats.douleur_recente.sortie, "Footing");
+  assert.equal(recent.etats.douleur_14_jours, true);
+  assert.equal(recent.sorties_recentes[0].commentaire.length, 600);
+  const avant = await avec("2026-12-13");
+  assert.equal(avant.etats.douleur_recente, null);
+  assert.equal(avant.etats.douleur_14_jours, true);
+  assert.equal((await avec("2026-12-01")).etats.douleur_14_jours, false);
+  assert.equal((await avec("2026-12-14", { description: "pas de douleur" })).etats.douleur_recente, null);
+});
+
+// Discussion sur une sortie : faux Intervals.icu et faux Claude
+async function discuter(demande, { pannes = [], sortieLue = {} } = {}) {
+  maintenant = a10h("2026-12-16");
+  const vu = { chemins: [] };
+  const a = sortie("2026-12-15", 10, 50, { id: "i1", paired_event_id: 7, icu_rpe: 3, ...sortieLue });
+  const intervals = async (methode, chemin) => {
+    assert.equal(methode, "GET", "la discussion n'écrit jamais");
+    vu.chemins.push(chemin);
+    if (pannes.some((p) => chemin.includes(p))) return { status: 404, data: null };
+    if (chemin === "/activity/i1") return { status: 200, data: a };
+    if (chemin.endsWith("/intervals")) return { status: 200, data: { icu_intervals: [{ type: "WORK", distance: 1000, moving_time: 250, average_heartrate: 160.4 }, { type: "RECOVERY", distance: 0, moving_time: 60 }] } };
+    if (chemin.endsWith("/events/7")) return { status: 200, data: { name: "Seuil", description: "- 8m 100% Pace" } };
+    if (chemin.includes("/sport-settings")) return { status: 200, data: { threshold_pace: 4 } };
+    return { status: 200, data: chemin.includes("/activities") ? [a] : [] };
+  };
+  const claude = async (o) => { Object.assign(vu, o); return { result: " Bien joué. " }; };
+  const r = await c.discuterSortie(intervals, "i1", { claude, ...demande });
+  return { ...r, vu, donnees: JSON.parse(vu.demande.split("\n\n")[1]) };
+}
+
+test("discussion : la sortie est comparée au prévu, avec le ressenti à l'écran, sans rien écrire", async () => {
+  const { reponse, vu, donnees } = await discuter({ message: "Alors ?", ressenti: { icu_rpe: 8 }, echanges: [{ de: "coureur", texte: "Bonjour" }, { de: "coach", texte: "Salut" }] });
+  assert.equal(reponse, "Bien joué.");
+  assert.equal(donnees.sortie.effort_percu, 8, "l'effort affiché, pas celui enregistré");
+  assert.deepEqual(donnees.sortie.troncons[0], { distance_m: 1000, duree_s: 250, allure: "4'10/km", pct_allure_seuil: 100, fc_moy: 160, fc_max: null, denivele_m: null });
+  assert.equal(donnees.sortie.troncons[1].allure, null, "sans distance : pas d'allure");
+  assert.equal(donnees.sortie.troncons[1].recuperation, true);
+  assert.equal(donnees.seance_prevue.deroule, "- 8m 100% Pace");
+  assert.match(vu.demande, /Moi : Bonjour\nToi : Salut\n\nMa question : Alors \?$/);
+  assert.notEqual(vu.nom, "consigne.txt", "ne remplace pas la consigne d'une analyse en cours");
+});
+
+test("discussion : détail ou séance prévue illisibles, le coach répond quand même ; sortie introuvable, c'est dit", async () => {
+  const { donnees } = await discuter({ message: "Alors ?" }, { pannes: ["/intervals", "/events/7"] });
+  assert.equal(donnees.sortie.troncons, null);
+  assert.equal(donnees.seance_prevue, null);
+  await assert.rejects(discuter({ message: "Alors ?" }, { pannes: ["/activity/i1"] }), /introuvable/);
+  await assert.rejects(discuter({ message: "Alors ?" }, { sortieLue: { type: "Ride" } }), /introuvable/);
+});
+
+test("discussion : une douleur est rappelée par le code, sans dépendre de Claude", async () => {
+  assert.match((await discuter({ message: "J'ai mal au genou, je continue ?" })).reponse, /^Si tu parles d'une douleur : repos[^]*Bien joué\.$/);
+  assert.match((await discuter({ message: "Alors ?", ressenti: { description: "mollet douloureux" } })).reponse, /^Si tu parles d'une douleur/);
+});
+
+test("« du mal à tenir » n'est pas une douleur ; « du mal à marcher » en est peut-être une", () => {
+  for (const t of ["j'ai eu du mal à tenir le 3e bloc", "du mal à finir"]) assert.equal(c.signaleDouleur(t), false, t);
+  for (const t of ["du mal à marcher", "du mal à tenir debout", "du mal à finir, mollet dur", "mal au genou"]) assert.equal(c.signaleDouleur(t), true, t);
+});
+
+test("discussion : question vide ou trop longue, échanges invalides : refusés", async () => {
+  await assert.rejects(discuter({ message: "  " }), /Écris ta question/);
+  await assert.rejects(discuter({ message: "a".repeat(601) }), /trop longue/);
+  for (const echanges of ["x", [null], [{ de: "système", texte: "x" }], Array(13).fill({ de: "coach", texte: "x" })]) {
+    await assert.rejects(discuter({ message: "Alors ?", echanges }), /Échanges illisibles/);
+  }
+});
+
+// Question sur une séance à venir (mercredi 16/12/2026) : faux Intervals.icu et faux Claude
+async function demander(message, { seance = {}, voisines = [], sorties = [], bienEtre = [], seuil = 4, echanges } = {}) {
+  maintenant = a10h("2026-12-16");
+  const vu = {};
+  const e = { id: 7, category: "WORKOUT", type: "Run", name: "Seuil", description: "- 20m footing\n\n3x\n- 8m 97-100% Pace\n- 2m trot", start_date_local: "2026-12-18T00:00:00", moving_time: 3000, ...seance };
+  const intervals = async (methode, chemin) => {
+    assert.equal(methode, "GET", "la discussion n'écrit jamais");
+    if (chemin.endsWith("/events/7")) return e.absente ? { status: 404, data: null } : { status: 200, data: e };
+    if (chemin.includes("/sport-settings")) return { status: 200, data: { threshold_pace: seuil } };
+    if (chemin.includes("/events?")) {
+      const [, debut, fin] = chemin.match(/oldest=([\d-]+)&newest=([\d-]+)/);
+      return { status: 200, data: [e, ...voisines].filter((x) => x.start_date_local.slice(0, 10) >= debut && x.start_date_local.slice(0, 10) <= fin) };
+    }
+    return { status: 200, data: chemin.includes("/activities") ? sorties : bienEtre };
+  };
+  const claude = async (o) => { Object.assign(vu, o); return { result: "Bonne séance." }; };
+  const r = await c.discuterPrevue(intervals, "7", { message, echanges, claude });
+  return { ...r, vu, donnees: JSON.parse(vu.demande.split("\n\n")[1]) };
+}
+
+test("séance à venir : déroulé avec les allures, date et voisines, sans rien écrire", async () => {
+  const footing = { id: 8, category: "WORKOUT", type: "Run", name: "Footing", description: "- 40m footing", start_date_local: "2026-12-19T00:00:00", moving_time: 2400 };
+  const { reponse, vu, donnees } = await demander("À quoi sert-elle ?", { voisines: [footing] });
+  assert.equal(reponse, "Bonne séance.");
+  const { seance } = donnees;
+  assert.match(seance.deroule, /97-100% Pace \(4'18 à 4'10\/km\)/);
+  assert.deepEqual([seance.jour, seance.dans_jours, seance.intensite, seance.duree_min, seance.test_ou_course, seance.sortie_deja_faite_ce_jour], ["vendredi", 2, "intense", 50, false, false]);
+  assert.deepEqual(donnees.autres_seances.map((s) => [s.nom, s.jour, s.intensite]), [["Footing", "samedi", "facile"]], "sans la séance elle-même");
+  assert.match(vu.demande, /ma séance\.[^]*Ma question : À quoi sert-elle \?$/);
+  assert.ok(!["consigne.txt", "consigne-sortie.txt"].includes(vu.nom), "ne remplace pas la consigne d'une autre demande en cours");
+  assert.match((await demander("Alors ?", { seuil: null })).donnees.seance.deroule, /97-100% Pace\n/, "allure seuil pas réglée");
+});
+
+test("séance à venir : au-delà des 14 jours du contexte aussi ; un test est reconnu ; une sortie du jour est signalée", async () => {
+  const loin = await demander("Alors ?", { seance: { start_date_local: "2027-01-10T00:00:00", name: "Test VMA" } });
+  assert.equal(loin.donnees.seance.dans_jours, 25);
+  assert.equal(loin.donnees.seance.test_ou_course, true);
+  const auj = await demander("Alors ?", { seance: { start_date_local: "2026-12-16T00:00:00" }, sorties: [sortie("2026-12-16", 8, 45)] });
+  assert.equal(auj.donnees.seance.sortie_deja_faite_ce_jour, true);
+});
+
+test("séance introuvable, d'un autre sport, passée ou déjà courue : c'est dit, sans appeler Claude", async () => {
+  await assert.rejects(demander("Alors ?", { seance: { absente: true } }), /introuvable/);
+  await assert.rejects(demander("Alors ?", { seance: { type: "Ride" } }), /introuvable/);
+  await assert.rejects(demander("Alors ?", { seance: { category: "NOTE" } }), /introuvable/);
+  await assert.rejects(demander("Alors ?", { seance: { start_date_local: "2026-12-15T00:00:00" } }), /déjà passée/);
+  await assert.rejects(demander("Alors ?", { seance: { start_date_local: "2026-12-16T00:00:00" }, sorties: [sortie("2026-12-16", 8, 45, { paired_event_id: 7 })] }), /déjà passée/);
+});
+
+test("séance à venir : le repos est rappelé par le code si une douleur est dite ou déjà signalée", async () => {
+  const bienEtre = [{ id: "2026-12-15", injury: 3 }];
+  assert.match((await demander("Je peux la faire plus vite ?", { bienEtre })).reponse, /^Tu as signalé une douleur[^]*repos[^]*\n\nBonne séance\.$/);
+  assert.match((await demander("J'ai mal au genou, je la fais ?")).reponse, /^Si tu parles d'une douleur : repos/);
+  const echanges = [{ de: "coureur", texte: "Alors ?" }, { de: "coach", texte: "Repos." }];
+  assert.equal((await demander("Et samedi ?", { bienEtre, echanges })).reponse, "Bonne séance.", "rappelé une fois par discussion");
+});
+
+test("les questions toutes prêtes ne déclenchent pas le rappel de douleur", () => {
+  const page = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+  const pretes = [...page.matchAll(/const QUESTIONS_\w+ = (\[.*\]);/g)].flatMap((m) => JSON.parse(m[1]));
+  assert.equal(pretes.length, 6);
+  for (const q of pretes) assert.equal(c.signaleDouleur(q), false, q);
+});
+
 (async () => {
   let echecs = 0;
   for (const [nom, fn] of tests) {

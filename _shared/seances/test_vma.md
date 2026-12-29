@@ -22,7 +22,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `t
 
 ## Dose avec 3 sorties par semaine
 - En début de préparation, puis toutes les 8 à 12 semaines, sur le même parcours et dans des conditions proches.
-- Il prend la place de la séance de qualité de la semaine.
+- Il prend la place de la séance de qualité de la semaine, de préférence en semaine allégée, comme dans l'essai Run Clever (voir [augmenter le volume et la vitesse](../methodes/progression.md)).
 
 ## Prérequis et précautions
 - Reposé ; jamais en cas de douleur, de maladie ou de grosse fatigue.
@@ -36,7 +36,7 @@ Allure, cible et déroulé : [public/seances.js](../../public/seances.js), id `t
 - Pour recaler l'allure seuil : un 10 km récent, couru à fond (pour un coureur de 4 h, l'allure 10 km est proche de l'allure seuil, selon Daniels), ou un test de vitesse critique.
 - Le test de vitesse critique : deux contre-la-montre d'environ 3 min et 10 à 12 min (pour un coureur lent, 700-800 m et 2 200-2 400 m), avec 30 à 60 min de récupération entre les deux (Lipková 2025). Vitesse critique = (distance longue − distance courte) ÷ (temps long − temps court). L'allure seuil vaut environ 93 % de cette vitesse : l'écart moyen est de 7 %, mais il va de 1 à 16 % selon les coureurs (déduction d'après Jones 2019).
 - Tirer l'allure seuil d'un test, jamais de l'objectif de course. Vérifier ensuite que l'allure marathon visée tombe entre 90 et 95 % de la vitesse seuil (déduction).
-- Lisser les résultats d'un test à l'autre plutôt que de tout remplacer d'un coup. Le rapport sur le seuil propose un recalage toutes les 6 à 8 semaines, l'ancienne recherche un test VMA toutes les 8 à 12 : deux déductions, aucune étude ne tranche.
+- Lisser les résultats d'un test à l'autre plutôt que de tout remplacer d'un coup : si le test dépasse d'au moins 0,5 km/h la VMA du réglage actuel, monter d'un cran, environ 2 %, puis attendre au moins 4 semaines avant le suivant (voir [augmenter le volume et la vitesse](../methodes/progression.md)). Le rapport sur le seuil propose un recalage toutes les 6 à 8 semaines, l'ancienne recherche un test VMA toutes les 8 à 12 : deux déductions, aucune étude ne tranche.
 
 ## Sources
 - [Berthon et al. 1997](https://europepmc.org/article/MED/9088842) : validité du test de 5 min et écarts entre protocoles.

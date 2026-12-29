@@ -21,7 +21,7 @@ Do NOT load : le fichier .env, le code de l'application (les consignes utiles so
    - toute autre raison : elle dit quoi corriger, puis reviens au point 5.
 
    Après toute modification de `proposition.json`, revérifie.
-7. Quand `check.md` commence par `pass` : résume au coureur ce que tu proposes et pourquoi. Dis-lui d'ouvrir l'onglet **Coach IA**, de cliquer sur « Charger la proposition préparée », de cocher les ajustements retenus et d'appliquer.
+7. Quand `check.md` commence par `pass` : résume au coureur ce que tu proposes et pourquoi. Dis-lui d'ouvrir l'onglet **Coach IA**, de cliquer sur le lien « Charger la proposition préparée », de cocher les ajustements retenus, puis de cliquer sur « Envoyer les séances dans Intervals.icu ».
 
 ## Outputs
 - `proposition.json` -> `coach-ia/`
