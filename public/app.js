@@ -177,6 +177,7 @@ async function loadAll({ discret = false } = {}) {
 function renderAll() {
   renderAlert();
   renderDashboard();
+  renderMissed();
   renderPlanned();
   renderRateList();
   renderProgress();
@@ -329,20 +330,21 @@ function eventItem(e, withButtons = false) {
   const d = e.start_date_local.slice(0, 10);
   const faite = state.activities.find((a) => a.paired_event_id === e.id);
   const done = !!faite;
+  const ratee = !done && d < TODAY(); // passée : pas de discussion, le coach ne parle que des séances à venir
   const inWatchWindow = d >= TODAY() && d <= iso(addDays(new Date(), 6));
   const dur = eventDuration(e);
   const dist = e.distance || (e.workout_doc && e.workout_doc.distance);
   return `<div class="item ${d === TODAY() ? "today" : ""} ${done ? "done" : ""}">
     <div>
       <div class="when">${esc(fmtDay(d))}</div>
-      <div class="title">${faite && isRun(faite) ? titreSortie(faite, e.name) : !faite && estCourse(e) ? titrePrevue(e) : esc(e.name)}
-        ${done ? '<span class="badge ok">réalisée</span>' : inWatchWindow ? '<span class="badge watch">sur la montre</span>' : ""}
+      <div class="title">${faite && isRun(faite) ? titreSortie(faite, e.name) : !faite && !ratee && estCourse(e) ? titrePrevue(e) : esc(e.name || "Séance")}
+        ${done ? '<span class="badge ok">réalisée</span>' : ratee ? '<span class="badge ratee">ratée</span>' : inWatchWindow ? '<span class="badge watch">sur la montre</span>' : ""}
       </div>
       <div class="meta">${dur ? fmtDur(dur) : ""}${dist ? ` · ${km(dist)} km` : ""}${e.icu_training_load ? ` · charge ${Math.round(e.icu_training_load)}` : ""}</div>
     </div>
     ${withButtons && !done ? `<div class="btns">
       ${estCourse(e) ? `<button class="ghost small" data-edit="${e.id}">Modifier</button>` : "" /* recréée en course à pied sinon */}
-      <button class="ghost small danger" data-del="${e.id}">Supprimer</button>
+      ${ratee ? "" : `<button class="ghost small danger" data-del="${e.id}">Supprimer</button>`}
     </div>` : ""}
   </div>`;
 }
@@ -369,6 +371,24 @@ function activityItem(a, withRate = false) {
 }
 
 // ---------- Séances ----------
+
+// Ratée : jour passé, et aucune sortie pour la séance. Une sortie du même jour qu'Intervals.icu n'a reliée à aucune séance
+// compte comme faite ; reliée à une autre séance, non. Celle d'aujourd'hui peut encore être courue.
+function seancesRatees() {
+  const debut = iso(addDays(new Date(), -7));
+  return state.events.filter((e) => {
+    const d = e.start_date_local.slice(0, 10);
+    return d >= debut && d < TODAY() && !state.activities.some((a) => a.paired_event_id === e.id
+      || (!a.paired_event_id && a.start_date_local.slice(0, 10) === d && isRun(a) === estCourse(e)));
+  }).reverse(); // la plus récente d'abord
+}
+
+function renderMissed() {
+  const list = seancesRatees();
+  $("#missed").innerHTML = list.length
+    ? `<div class="list">${list.map((e) => eventItem(e, true)).join("")}</div>`
+    : `<p class="empty">Aucune séance ratée ces 7 derniers jours.</p>`;
+}
 
 function renderPlanned() {
   const today = TODAY();
@@ -461,7 +481,8 @@ function startEdit(id) {
   const e = state.events.find((x) => String(x.id) === String(id));
   if (!e) return;
   $("#wk-edit-id").value = e.id;
-  $("#wk-date").value = e.start_date_local.slice(0, 10);
+  const d = e.start_date_local.slice(0, 10);
+  $("#wk-date").value = d < TODAY() ? TODAY() : d; // ratée : on la remet à aujourd'hui, ou au jour choisi ensuite
   $("#wk-name").value = e.name || "";
   $("#wk-desc").value = e.description || "";
   $("#wk-form-title").textContent = "Modifier la séance";

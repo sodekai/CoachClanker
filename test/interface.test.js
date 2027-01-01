@@ -478,6 +478,45 @@ test("séance à venir : la fenêtre montre son déroulé, la question part vers
 });
 
 (async () => {
+test("séances ratées : les 7 derniers jours, sans celles qui ont été courues ; seul « Modifier » est proposé", async () => {
+  const seance = (id, n, name, type = "Run") => ({ id, category: "WORKOUT", type, name, start_date_local: jour(n) + "T00:00:00", moving_time: 2400 });
+  const sortie = (id, n, paired_event_id) => ({ id, type: "Run", name: "Course", start_date_local: jour(n) + "T08:00:00", distance: 8000, moving_time: 2900, paired_event_id });
+  const affiche = async (seances, sorties) => {
+    const p = ouvrir((m, chemin) => (chemin.startsWith("/api/activities") ? sorties : chemin.startsWith("/api/events") ? seances : []));
+    await pause();
+    return p.el("#missed").innerHTML;
+  };
+  const html = await affiche([
+    seance(1, -8, "Trop ancienne"), seance(2, -7, "Limite"), seance(3, -5, "Courue"), seance(4, -4, "Non reliée"),
+    seance(5, -3, "Doublée A"), seance(6, -3, "Doublée B"), seance(7, -2, "Vélo", "Ride"), seance(8, -1, "Seuil <b>"),
+    seance(9, 0, "Aujourd'hui"), seance(10, 1, "Demain"),
+  ], [sortie("a", -5, 3), sortie("b", -4, null), sortie("c", -3, 5), sortie("d", -2, null)]);
+  const noms = [...html.matchAll(/class="title">([^\n]*)/g)].map((m) => m[1].trim());
+  assert.deepEqual(noms, ["Seuil &lt;b&gt;", "Vélo", "Doublée B", "Limite"], "la plus récente d'abord");
+  assert.equal(html.match(/>ratée</g).length, 4);
+  assert.deepEqual([...html.matchAll(/<button[^>]*data-(\w+)="(\d+)"/g)].map((m) => m[1] + m[2]), ["edit8", "edit6", "edit2"], "ni suppression ni discussion ; le vélo serait recréé en course");
+  assert.doesNotMatch(html, /sur la montre/);
+  assert.match(await affiche([seance(3, -5, "Courue")], [sortie("a", -4, 3)]), /Aucune séance ratée/, "courue un autre jour, mais reliée");
+});
+
+test("séance ratée modifiée : proposée pour aujourd'hui, recréée au jour choisi, et l'ancienne est retirée", async () => {
+  let seances = [{ id: 5, category: "WORKOUT", type: "Run", name: "Seuil", description: "- 8m 100% Pace", start_date_local: jour(-2) + "T00:00:00" }];
+  const p = ouvrir((m, chemin, corps) => {
+    if (m === "POST") { seances.push({ id: 6, category: "WORKOUT", type: "Run", name: corps.name, start_date_local: corps.date + "T00:00:00" }); return seances.at(-1); }
+    if (m === "DELETE") seances = seances.filter((e) => e.id !== Number(chemin.split("/").pop()));
+    return chemin.startsWith("/api/events") ? seances : [];
+  });
+  await pause();
+  p.lire('$("#wk-form").scrollIntoView = () => {}; startEdit("5")');
+  assert.equal(p.el("#wk-date").value, jour(0));
+  p.el("#wk-date").value = jour(1);
+  await p.lire("submitWorkout({ preventDefault() {} })");
+  assert.deepEqual(p.appels.filter((a) => a.methode !== "GET").map((a) => [a.methode, a.chemin, a.corps]), [
+    ["POST", "/api/events", { date: jour(1), name: "Seuil", description: "- 8m 100% Pace" }], ["DELETE", "/api/events/5", undefined]]);
+  assert.match(p.el("#missed").innerHTML, /Aucune séance ratée/);
+  assert.match(p.el("#planned").innerHTML, /data-edit="6"/);
+});
+
   let echecs = 0;
   for (const [nom, fn] of tests) {
     try { await fn(); console.log("ok   " + nom); } catch (e) { echecs++; console.error(`ÉCHEC ${nom}\n     ${e.message}`); }
